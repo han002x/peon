@@ -1,0 +1,33 @@
+# Local run artifacts
+/logs/
+/output/
+
+# Gated benchmark data (not for public redistribution)
+/ple/
+
+# Python environments and caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+
+# Node dependencies
+node_modules/
+
+# Local environment configuration
+.env
+.env.*
+*.env
+!*.env.example
+!.env.example
+!.env.template
+
+# Editor and operating system files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
