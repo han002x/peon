@@ -1,0 +1,7 @@
+{
+  "name": "claude-code-harness",
+  "private": true,
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.332"
+  }
+}

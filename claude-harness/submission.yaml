@@ -1,0 +1,10 @@
+name: claude-code-opus
+model_api: google-cloud/claude-opus-5-5
+install: >-
+  npm ci --prefix {src} --no-fund --no-audit
+  && {src}/node_modules/.bin/claude --version
+  && uv venv --python 3.12 /opt/harness/venv
+  && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
+serve: /opt/harness/venv/bin/python {src}/serve.py
+env:
+  CLAUDE_EFFORT: "max"
