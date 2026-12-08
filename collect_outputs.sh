@@ -2,7 +2,7 @@
 # Copy each finished task's deliverables from the eval run into output/<task>/results/.
 # Usage: collect_outputs.sh [run_dir]   (default: ple-kit/runs/full-dev)
 set -euo pipefail
-ROOT=/home/han/projects/peon
+ROOT=$(cd "$(dirname "$0")" && pwd)
 RUN=${1:-$ROOT/ple-kit/runs/full-dev}
 for trial in "$RUN"/attempt*/jobs/dev/*__*; do
   [ -d "$trial" ] || continue
