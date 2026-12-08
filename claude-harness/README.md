@@ -108,6 +108,19 @@ uv run python eval/run.py ../claude-harness --env-file local.env --tasks wind-di
 uv run python eval/run.py ../claude-harness --env-file local.env --out runs/claude-full-dev
 ```
 
+Without Harbor (no grading), deliverables land in `<out>/<task>/results/`:
+
+```bash
+uv run python ../run_direct.py --env-file local.env --harness ../claude-harness \
+  --out ../output/claude wind-diaphragm-shear
+```
+
+On WSL 2, `eval/run.py` can fail every task in 2 s with `evaluator:
+RuntimeError`: Harbor's egress sidecar applies an nftables `fib` rule
+(`Could not process rule: No such file or directory`) that the WSL kernel does
+not support. That is the local machine, not the harness; use `run_direct.py`
+there, or run `eval/run.py` on a Linux host.
+
 Unit tests (no model, Docker or Claude Code needed):
 
 ```bash

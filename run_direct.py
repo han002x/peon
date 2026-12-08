@@ -1,9 +1,11 @@
-"""Run my-harness on PLE tasks without Harbor; copy deliverables to output/<task>/results/.
+"""Run a harness on PLE tasks without Harbor; copy deliverables to output/<task>/results/.
 
 Uses the kit's serve stack, relay and DockerExecutor (as `kit check` does), with
 the task container on `--network none`. No grading.
 
   cd ple-kit && uv run python ../run_direct.py --env-file local.env TASK [TASK ...]
+
+`--harness DIR` picks the entry (default: my-harness); `--out DIR` the output folder.
 """
 
 from __future__ import annotations
@@ -39,11 +41,11 @@ def log(task, msg):
   print(f"[{time.strftime('%H:%M:%S')}] {task}: {msg}", flush=True)
 
 
-def build_serve_image() -> tuple[spec.Submission, str]:
-  sub = spec.load(str(HARNESS))
-  work = build.work_dir(sub.name, None, src=str(HARNESS))
+def build_serve_image(harness: pathlib.Path) -> tuple[spec.Submission, str]:
+  sub = spec.load(str(harness))
+  work = build.work_dir(sub.name, None, src=str(harness))
   with build.locked(work):
-    prep = build.prepare(sub, build.stage(HARNESS, work / "source"), work, rebuild=False)
+    prep = build.prepare(sub, build.stage(harness, work / "source"), work, rebuild=False)
   return sub, prep.image
 
 
@@ -60,7 +62,8 @@ async def wait_healthy(task, container, hc):
   raise RuntimeError(f"{task}: healthcheck never passed")
 
 
-async def run_task(task: str, sub, serve_image: str, values: dict, memory_mb: int | None):
+async def run_task(task: str, sub, serve_image: str, values: dict, memory_mb: int | None,
+                   out: pathlib.Path = OUT):
   tdir = TASKS / task
   conf = tomllib.loads((tdir / "task.toml").read_text())
   env_conf = conf.get("environment", {})
@@ -74,7 +77,7 @@ async def run_task(task: str, sub, serve_image: str, values: dict, memory_mb: in
   if not (edir / "Dockerfile").exists():
     raise RuntimeError(f"{task}: no Dockerfile in environment/ (unsupported layout)")
 
-  dest = OUT / task
+  dest = out / task
   (dest / "results").mkdir(parents=True, exist_ok=True)
   image = f"ple-direct-{task}"
   log(task, f"building task image {image}")
@@ -134,13 +137,16 @@ async def main():
   ap.add_argument("tasks", nargs="+")
   ap.add_argument("--env-file", default=str(KIT / "local.env"))
   ap.add_argument("--memory-mb", type=int, help="cap task container memory")
+  ap.add_argument("--harness", default=str(HARNESS), help="the entry to run (default: my-harness)")
+  ap.add_argument("--out", default=str(OUT), help="where output/<task>/ goes (default: output)")
   a = ap.parse_args()
+  out = pathlib.Path(a.out).resolve()
   values = {**os.environ, **check.read_env_file(a.env_file)}
-  sub, serve_image = await asyncio.to_thread(build_serve_image)
+  sub, serve_image = await asyncio.to_thread(build_serve_image, pathlib.Path(a.harness).resolve())
   print(f"serve image {serve_image}", flush=True)
   for task in a.tasks:
     try:
-      await run_task(task, sub, serve_image, values, a.memory_mb)
+      await run_task(task, sub, serve_image, values, a.memory_mb, out)
     except Exception as exc:  # keep going with the next task
       log(task, f"FAILED: {type(exc).__name__}: {exc}")
 
