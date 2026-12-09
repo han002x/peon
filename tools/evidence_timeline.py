@@ -114,26 +114,35 @@ def stage_for(path):
 
 
 import json
+import math
 
 MAX_BYTES = 32 * 1024 * 1024
 GATE_KINDS = {'freeze', 'coverage', 'artifact', 'comparison'}
 GATE_STATES = {'pass', 'fail', 'unresolved'}
 
 
-def summarize(root, event, max_bytes=MAX_BYTES):
-    if event.kind not in GATE_KINDS:
-        return 'recorded', '', ''
+def read_evidence_json(root, event, max_bytes=MAX_BYTES):
     root = Path(root).resolve()
     path = root / event.task / event.path
     try:
         # Reject a swapped-out symlink (including an ancestor nested under root).
-        if path.resolve() != path or not regular(path) or path.stat().st_size > max_bytes:
-            return 'unreadable', '', ''
+        if not path.is_relative_to(root) or path.resolve() != path or not regular(path) or path.stat().st_size > max_bytes:
+            return None
         with path.open('rb') as f:
             raw = f.read(max_bytes + 1)
         if len(raw) > max_bytes:
-            return 'unreadable', '', ''
+            return None
         data = json.loads(raw)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError, TypeError, RecursionError):
+        return None
+
+
+def summarize(root, event, max_bytes=MAX_BYTES):
+    if event.kind not in GATE_KINDS:
+        return 'recorded', '', ''
+    try:
+        data = read_evidence_json(root, event, max_bytes)
         if not isinstance(data, dict) or data.get('status') not in GATE_STATES:
             return 'unreadable', '', ''
         result = data['status']
@@ -157,6 +166,79 @@ def summarize(root, event, max_bytes=MAX_BYTES):
         return result, count, version
     except (OSError, ValueError, TypeError, RecursionError):
         return 'unreadable', '', ''
+
+
+DETAIL_LIMIT = 400
+DETAIL_KINDS = GATE_KINDS | {'basis', 'candidate', 'manifest', 'native', 'summary'}
+
+
+def safe_label(value):
+    return value if isinstance(value, str) and re.fullmatch(r'[\w. /%+*^(),:°²³-]{1,160}', value) else None
+
+
+def numeric(value):
+    return type(value) in (bool, int) or (type(value) is float and math.isfinite(value))
+
+
+def slim_row(row):
+    """Structured fields only: exclude free-form source, evidence and bindings."""
+    if not isinstance(row, dict):
+        return {}
+    result = {}
+    for key in ('id', 'requirement_id', 'kind', 'unit', 'observed_unit'):
+        if (value := safe_label(row.get(key))) is not None:
+            result[key] = value
+    if isinstance(row.get('status'), str) and row['status'] in GATE_STATES | {'missing', 'numeric', 'manual'}:
+        result['status'] = row['status']
+    if row.get('operator') in ('<', '<=', '>', '>=', '==', '!=', 'eq', 'le', 'ge', 'lt', 'gt'):
+        result['operator'] = row['operator']
+    for key in ('mandatory', 'observed', 'limit', 'lower', 'upper', 'min', 'max', 'tolerance', 'value'):
+        if numeric(row.get(key)):
+            result[key] = row[key]
+    if isinstance(row.get('expected'), dict):
+        result['expected'] = slim_row({k: v for k, v in row['expected'].items() if k != 'expected'})
+    path = row.get('path')
+    if (isinstance(path, str) and safe_label(path) and not Path(path).is_absolute()
+            and '..' not in Path(path).parts and ':' not in path):
+        result['path'] = path
+    if isinstance(row.get('sha256'), str) and re.fullmatch(r'[0-9a-f]{64}', row['sha256']):
+        result['sha256'] = row['sha256']
+    return result
+
+
+def evidence_details(root, event):
+    if event.kind not in DETAIL_KINDS:
+        return {'note': 'Metadata only: application records and narratives are not embedded.'}
+    data = read_evidence_json(root, event)
+    if data is None:
+        return {'note': 'Report unavailable, invalid or too large.'}
+    details = {}
+    for key in ('version', 'candidate_version', 'status'):
+        if (value := safe_label(data.get(key))) is not None:
+            details[key] = value
+    if isinstance(data.get('basis_sha256'), str) and re.fullmatch(r'[0-9a-f]{64}', data['basis_sha256']):
+        details['basis_sha256'] = data['basis_sha256']
+    for key in ('mandatory', 'optional'):
+        if isinstance(data.get(key), dict):
+            block = data[key]
+            subset = {k: block[k] for k in ('total', 'checked', 'passed') if type(block.get(k)) is int}
+            for field in ('failed', 'unresolved', 'missing', 'resolved', 'remaining', 'newly_failing', 'current_failed', 'current_unresolved'):
+                if isinstance(block.get(field), list):
+                    subset[field] = [v for x in block[field][:DETAIL_LIMIT] if (v := safe_label(x)) is not None]
+            details[key] = subset
+    if event.kind in {'freeze', 'comparison'}:
+        for key in ('mandatory_ids', 'optional_ids', 'versions'):
+            if isinstance(data.get(key), list):
+                details[key] = [v for x in data[key][:DETAIL_LIMIT] if (v := safe_label(x)) is not None]
+    for key in ('requirements', 'checks', 'results', 'files'):
+        if isinstance(data.get(key), list):
+            rows = data[key]
+            details[key] = [result for row in rows[:DETAIL_LIMIT] if (result := slim_row(row))]
+            details[key + '_total'] = len(rows)
+    for key in ('ok', 'valid', 'render_ok', 'page_count', 'verifier_exit', 'coverage_exit', 'artifact_exit', 'native_exit', 'render_exit'):
+        if numeric(data.get(key)):
+            details[key] = data[key]
+    return details or {'note': 'No supported structured fields; use the saved evidence file for further detail.'}
 
 
 import csv
@@ -194,12 +276,16 @@ def selected_reports(root, run, events):
 
 from datetime import datetime, timezone
 from html import escape
+import base64
+import hashlib
 
 CSS = '''
 :root { color-scheme: light dark; font: 15px system-ui, sans-serif; }
-body { max-width: 1050px; margin: 2rem auto; padding: 0 1.2rem; line-height: 1.45; }
+body { max-width: 1600px; margin: 1.5rem auto; padding: 0 1.2rem; line-height: 1.45; }
 header { border-bottom: 1px solid #888; margin-bottom: 1.5rem; }
 .legend, .muted { opacity: .85; }
+.task-timeline { margin: 1.5rem 0 2rem; }
+.task-timeline h2 { font-size: 1.25rem; overflow-wrap: anywhere; }
 .timeline { list-style: none; margin: 0; padding: 0 0 0 1.2rem; border-left: 3px solid #888; }
 .event { position: relative; border: 1px solid #888; border-left: 5px solid #888;
          border-radius: .5rem; margin: 0 0 .8rem; padding: .8rem 1rem; }
@@ -212,7 +298,105 @@ header { border-bottom: 1px solid #888; margin-bottom: 1.5rem; }
          border-radius: .25rem; padding: .1rem .35rem; margin-left: .4rem; }
 .path { overflow-wrap: anywhere; font-family: ui-monospace, monospace; font-size: .9rem; }
 .time { font-variant-numeric: tabular-nums; font-size: .95rem; }
+.filters { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; margin: 1rem 0; }
+.filters label { display: flex; flex-direction: column; font-size: .85rem; font-weight: 600; }
+.filters select, .filters input, .filters button { font: inherit; padding: .35rem .5rem; max-width: 100%; }
+.filters .checkbox { flex-direction: row; align-items: center; gap: .25rem; }
+.layout { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(290px, 1fr); gap: 1.4rem; align-items: start; }
+.timeline-list { min-width: 0; }
+.event { cursor: pointer; }
+.event button { font: inherit; border: 1px solid #888; border-radius: .25rem; padding: .25rem .5rem; margin-top: .4rem; cursor: pointer; }
+.event.active { background: color-mix(in srgb, #4f8ee1 13%, transparent); box-shadow: inset 0 0 0 1px #4f8ee1; }
+.evidence-panel { position: sticky; top: 1rem; min-width: 0; border: 1px solid #888; border-radius: .6rem; padding: 1rem; }
+.evidence-panel h2 { margin: 0 0 .5rem; font-size: 1.15rem; }
+.evidence-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 65vh; overflow-y: auto; border-top: 1px solid #888; padding-top: .6rem; margin-bottom: 0; font-size: .85rem; tab-size: 2; }
+@media (max-width: 700px) { .layout { grid-template-columns: minmax(0, 1fr); } .evidence-panel { position: static; grid-row: 1; } .evidence-panel pre { max-height: 45vh; } }
+[hidden] { display: none !important; }
 '''
+
+
+SCRIPT = '''
+(() => {
+  'use strict';
+  const byId = id => document.getElementById(id);
+  const form = byId('filters');
+  const groups = Array.from(document.querySelectorAll('.task-timeline'));
+  const rows = Array.from(document.querySelectorAll('.event'));
+  const fields = ['task', 'stage', 'kind', 'status'];
+  let active = null;
+  function select(row) {
+    if (active) {
+      active.classList.remove('active');
+      active.querySelector('button').setAttribute('aria-pressed', 'false');
+    }
+    active = row;
+    if (!row) {
+      byId('evidence-title').textContent = 'Choose an observation';
+      byId('evidence-path').textContent = '';
+      byId('evidence-meta').textContent = '';
+      byId('evidence-data').textContent = 'No matching evidence.';
+      return;
+    }
+    row.classList.add('active');
+    row.querySelector('button').setAttribute('aria-pressed', 'true');
+    const data = JSON.parse(row.dataset.evidence);
+    byId('evidence-title').textContent = data.task;
+    byId('evidence-path').textContent = data.path;
+    byId('evidence-meta').textContent = [data.timestamp, data.stage, data.kind, data.status, data.coverage, data.selected ? 'SELECTED' : ''].filter(Boolean).join(' · ');
+    byId('evidence-data').textContent = JSON.stringify(data.details, null, 2);
+    byId('evidence-data').scrollTop = 0;
+  }
+  function filter() {
+    const query = byId('filter-query').value.trim().toLowerCase();
+    const onlySelected = byId('filter-selected').checked;
+    let visible = 0;
+    for (const row of rows) {
+      const matches = fields.every(field => {
+        const value = byId('filter-' + field).value;
+        return !value || row.dataset[field] === value;
+      });
+      row.hidden = !(matches && (!onlySelected || row.dataset.selected === 'true') &&
+                    (!query || row.textContent.toLowerCase().includes(query)));
+      if (!row.hidden) visible++;
+    }
+    let taskCount = 0;
+    for (const group of groups) {
+      const n = group.querySelectorAll('.event:not([hidden])').length;
+      group.hidden = n === 0;
+      group.querySelector('.group-count').textContent = `${n} visible`;
+      if (n) taskCount++;
+    }
+    byId('filter-count').textContent = `${visible} of ${rows.length} observations · ${taskCount} tasks`;
+    byId('no-results').hidden = visible !== 0;
+    if (!active || active.hidden) {
+      select(rows.find(row => !row.hidden && row.dataset.selected === 'true') || rows.find(row => !row.hidden) || null);
+    }
+  }
+  form.addEventListener('submit', e => e.preventDefault());
+  form.addEventListener('input', filter);
+  form.addEventListener('change', filter);
+  byId('filter-reset').addEventListener('click', () => { form.reset(); filter(); });
+  for (const row of rows) row.addEventListener('click', () => {
+    select(row);
+    if (window.matchMedia('(max-width: 700px)').matches) byId('evidence-panel').scrollIntoView({block: 'start'});
+  });
+  filter();
+})();
+'''
+
+
+def render_filters(options):
+    controls = []
+    for key in ('task', 'stage', 'kind', 'status'):
+        opts = ''.join(f'<option value="{escape(v, quote=True)}">{escape(v)}</option>'
+                       for v in sorted(options[key]))
+        controls.append(f'<label for="filter-{key}">{key.title()}'
+                        f'<select id="filter-{key}"><option value="">All</option>{opts}</select></label>')
+    return ('<form id="filters" class="filters" aria-label="Timeline filters">' + ''.join(controls) +
+            '<label for="filter-query">Search<input type="search" id="filter-query" placeholder="Task or evidence path"></label>'
+            '<label class="checkbox"><input type="checkbox" id="filter-selected"> Selected reports only</label>'
+            '<button type="button" id="filter-reset">Reset</button></form>'
+            '<p id="filter-count" role="status" aria-live="polite"></p><p id="no-results" hidden>No matching evidence.</p>')
 
 
 def timestamp(ns):
@@ -222,37 +406,60 @@ def timestamp(ns):
 
 def render_html(root, run, events, selected):
     events = sorted(events, key=lambda e: (e.mtime_ns, e.task, e.path))
-    origin = events[0].mtime_ns if events else 0
-    cards = []
+    groups = {}
+    origins = {}
+    options = {key: set() for key in ('task', 'stage', 'kind', 'status')}
     for e in events:
+        cards = groups.setdefault(e.task, [])
+        origin = origins.setdefault(e.task, e.mtime_ns)
         status, count, version = summarize(root, e)
         marked = (e.task, e.path) in selected
         stage = stage_for(e.path)
+        values = {'task': e.task, 'stage': stage, 'kind': e.kind, 'status': status}
+        for key, value in values.items():
+            options[key].add(value)
+        attributes = ' '.join(f'data-{key}="{escape(value, quote=True)}"' for key, value in values.items())
         stamp = timestamp(e.mtime_ns)
         elapsed = (e.mtime_ns - origin) / 1_000_000_000
         labels = ' · '.join(x for x in (stage, e.kind, status, count, version) if x)
+        payload = {**values, 'path': e.path, 'timestamp': stamp, 'coverage': count,
+                   'selected': marked, 'details': evidence_details(root, e)}
+        evidence = escape(json.dumps(payload, ensure_ascii=True, allow_nan=False, separators=(',', ':')), quote=True)
         cards.append(
-            f'<li class="event {escape(status)}{" selected" if marked else ""}">'
+            f'<li class="event {escape(status)}{" selected" if marked else ""}" {attributes} data-selected="{str(marked).lower()}" data-evidence="{evidence}">'
             f'<div class="time"><time datetime="{escape(stamp, quote=True)}">{escape(stamp)}</time>'
             f' · +{elapsed:.3f} s</div><strong>{escape(e.task)}</strong>'
             + ('<span class="badge">SELECTED</span>' if marked else '')
-            + f'<div>{escape(labels)}</div><div class="path">{escape(e.path)}</div></li>'
+            + f'<div>{escape(labels)}</div><div class="path">{escape(e.path)}</div>'
+            '<button type="button" aria-pressed="false">View evidence</button></li>'
         )
     title = 'Engineering evidence chronology — ' + run
     meta = f'{len(events)} observations · {len({e.task for e in events})} tasks · {len(selected)} selected reports'
+    timelines = ''.join(
+        f'<section class="task-timeline" data-task="{escape(task, quote=True)}">'
+        f'<h2>{escape(task)} <span class="muted group-count">· {len(cards)} observations</span></h2>'
+        '<ol class="timeline">' + ''.join(cards) + '</ol></section>'
+        for task, cards in groups.items()
+    )
+    script_hash = base64.b64encode(hashlib.sha256(SCRIPT.encode('utf-8')).digest()).decode('ascii')
+    panel = ('<aside class="evidence-panel" id="evidence-panel" aria-label="Selected evidence data">'
+             '<h2>Evidence details</h2><strong id="evidence-title">Choose an observation</strong>'
+             '<div class="path" id="evidence-path"></div><p class="muted" id="evidence-meta"></p>'
+             '<p class="muted">Structured report fields (up to 400 rows); raw narratives, private payloads and bindings are omitted.</p>'
+             '<pre id="evidence-data" tabindex="0" aria-label="Selected evidence JSON">Select a card to view data.</pre></aside>')
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'
+            f'<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'sha256-{script_hash}\'">'
             f'<title>{escape(title)}</title><style>{CSS}</style></head><body>'
             f'<header><h1>{escape(title)}</h1><p>{escape(meta)}</p>'
             '<p>Time basis: filesystem mtime (UTC), not verified execution time. Copies, edits and restored '
             'files can shift this order; equal timestamps use task and path as tie-breakers. '
-            'Every row is a saved observation, not necessarily a distinct action.</p>'
+            'Each task has its own timeline and elapsed-time origin. Every row is a saved observation, not necessarily a distinct action.</p>'
             '<p class="legend">Status is the saved gate result. Green: pass; red: fail; amber: unresolved '
             'or unreadable; gray: recorded metadata only. Coverage is local mandatory checks, not a benchmark score. '
             'SELECTED is the matching batch-summary pointer, not necessarily the latest observation. '
             'Negative controls intentionally test bad candidates. Native-format artifact limitations remain separate.</p></header>'
-            '<ol class="timeline">' + ''.join(cards) + '</ol></body></html>')
+            + render_filters(options) + '<main class="layout"><div class="timeline-list">' + timelines + '</div>' + panel + '</main><script>' + SCRIPT + '</script></body></html>')
 
 
 import argparse

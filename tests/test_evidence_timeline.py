@@ -193,3 +193,100 @@ class TimelineTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('empty', result.stderr)
         self.assertFalse(out.exists())
+
+    def test_timelines_grouped_with_independent_elapsed_time(self):
+        from html.parser import HTMLParser
+        self.item('alpha', 'initial/candidate.json', 1_000_000_000)
+        self.item('beta', 'basis.json', 2_000_000_000)
+        self.item('alpha', 'revision1/candidate.json', 3_000_000_000)
+        self.item('beta', 'initial/candidate.json', 4_000_000_000)
+        page = et.render_html(self.root, 'v2', et.scan(self.root), set())
+
+        class Groups(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.groups = {}
+                self.current = None
+
+            def handle_starttag(self, tag, attrs):
+                a = dict(attrs)
+                if tag == 'section' and 'task-timeline' in (a.get('class') or '').split():
+                    self.current = a['data-task']
+                    self.groups[self.current] = []
+                if tag == 'time' and self.current:
+                    self.groups[self.current].append(a['datetime'])
+
+        parsed = Groups()
+        parsed.feed(page)
+        self.assertEqual(parsed.groups, {
+            'alpha': ['1970-01-01T00:00:01.000000000Z', '1970-01-01T00:00:03.000000000Z'],
+            'beta': ['1970-01-01T00:00:02.000000000Z', '1970-01-01T00:00:04.000000000Z'],
+        })
+        self.assertEqual(page.count('+0.000 s'), 2)
+        self.assertEqual(page.count('+2.000 s'), 2)
+
+    def test_filter_controls_and_row_metadata(self):
+        from html.parser import HTMLParser
+        self.item('alpha', 'initial/coverage.json', 10, '{"status":"fail","mandatory":{"total":1,"passed":0,"failed":["R1"],"unresolved":[],"missing":[]}}')
+        self.item('beta', 'basis.json', 20)
+        page = et.render_html(self.root, 'v2', et.scan(self.root), {('alpha', 'v2_evidence/initial/coverage.json')})
+
+        class Controls(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.ids = set()
+                self.rows = []
+            def handle_starttag(self, tag, attrs):
+                a = dict(attrs)
+                if a.get('id'):
+                    self.ids.add(a['id'])
+                if tag == 'li' and 'event' in (a.get('class') or '').split():
+                    self.rows.append(a)
+
+        parser = Controls()
+        parser.feed(page)
+        self.assertTrue({'filter-task', 'filter-stage', 'filter-kind', 'filter-status', 'filter-query', 'filter-selected', 'filter-reset', 'filter-count'} <= parser.ids)
+        self.assertEqual([(r['data-stage'], r['data-kind'], r['data-status'], r['data-selected']) for r in parser.rows], [('initial', 'coverage', 'fail', 'true'), ('setup', 'basis', 'recorded', 'false')])
+        self.assertIn('script-src', page)
+        self.assertNotIn('script-src \'unsafe-inline\'', page)
+
+    def test_evidence_panel_contains_structured_data_not_private_payload(self):
+        import json
+        from html.parser import HTMLParser
+        self.item('alpha', 'parent_review/coverage.json', 10, json.dumps({
+            'status': 'fail', 'candidate_version': 'rev2',
+            'mandatory': {'total': 2, 'passed': 1, 'failed': ['R1'], 'unresolved': [], 'missing': []},
+            'results': [{'requirement_id': 'R1', 'mandatory': True, 'status': 'fail',
+                         'observed': 42, 'observed_unit': 'mm', 'expected': {'kind': 'numeric', 'operator': '<=', 'limit': 40},
+                         'method': 'PRIVATE-MARKER', 'evidence': 'PRIVATE-MARKER'}],
+            'bindings': {'token': 'PRIVATE-MARKER'},
+        }))
+        self.item('alpha', 'basis.json', 5, json.dumps({'requirements': [{'id': 'R1', 'mandatory': True, 'kind': 'numeric', 'limit': 40, 'unit': 'mm', 'source': 'PRIVATE-MARKER'}]}))
+        self.item('alpha', 'initial/candidate.json', 8, json.dumps({'version': 'rev1', 'checks': [{'requirement_id': 'R1', 'status': 'fail', 'observed': 45, 'method': 'PRIVATE-MARKER'}], 'bindings': {'token': 'PRIVATE-MARKER'}}))
+        events = et.scan(self.root)
+        page = et.render_html(self.root, 'v2', events, set())
+
+        class Panel(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.rows = []
+                self.panel = False
+            def handle_starttag(self, tag, attrs):
+                a = dict(attrs)
+                self.panel |= tag == 'aside' and a.get('id') == 'evidence-panel'
+                if 'data-evidence' in a:
+                    self.rows.append(json.loads(a['data-evidence'] or '{}'))
+
+        parser = Panel()
+        parser.feed(page)
+        self.assertTrue(parser.panel)
+        self.assertEqual(len(parser.rows), 3)
+        basis, candidate, coverage = parser.rows
+        self.assertEqual(basis['details']['requirements'][0]['id'], 'R1')
+        self.assertEqual(candidate['details']['checks'][0]['observed'], 45)
+        self.assertEqual(coverage['details']['mandatory']['failed'], ['R1'])
+        self.assertEqual(coverage['details']['results'][0]['observed'], 42)
+        self.assertEqual(coverage['details']['results'][0]['expected']['limit'], 40)
+        self.assertNotIn('PRIVATE-MARKER', page)
+        self.assertIn('id="evidence-data"', page)
+        self.assertIn('aria-pressed', page)
