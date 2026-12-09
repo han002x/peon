@@ -151,3 +151,36 @@ class TimelineTest(unittest.TestCase):
         self.assertIn('filesystem mtime', page)
         self.assertIn('not a benchmark score', page)
         self.assertIn('2 observations', page)
+
+    def cli(self, *args):
+        import subprocess, sys
+        return subprocess.run([sys.executable, str(Path(et.__file__).resolve()),
+                               '--tasks-root', str(self.root), *args],
+                              capture_output=True, text=True)
+
+    def test_cli_generates_only_requested_task(self):
+        self.item('one', 'basis.json', 10)
+        self.item('two', 'basis.json', 20)
+        out = self.root.parent / 'report.html'
+        result = self.cli('--task', 'one', '--output', str(out))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('1 observations', result.stdout)
+        html = out.read_text()
+        self.assertIn('<strong>one</strong>', html)
+        self.assertNotIn('<strong>two</strong>', html)
+        again = self.cli('--task', 'one', '--output', str(out))
+        self.assertNotEqual(again.returncode, 0)
+        self.assertEqual(out.read_text(), html)
+
+
+    def test_cli_rejects_bad_scope_and_evidence_output(self):
+        self.item('one', 'basis.json', 10)
+        out = self.root.parent / 'report.html'
+        for options in (['--task', 'missing'], ['--task', '../one'], ['--run', 'v9'], ['--run', '../x']):
+            with self.subTest(options=options):
+                result = self.cli(*options, '--output', str(out))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(out.exists())
+        inside = self.root / 'one' / 'v2_evidence' / 'report.html'
+        self.assertNotEqual(self.cli('--output', str(inside)).returncode, 0)
+        self.assertFalse(inside.exists())

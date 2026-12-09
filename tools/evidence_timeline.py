@@ -248,3 +248,41 @@ def render_html(root, run, events, selected):
             'SELECTED is the matching batch-summary pointer, not necessarily the latest observation. '
             'Negative controls intentionally test bad candidates. Native-format artifact limitations remain separate.</p></header>'
             '<ol class="timeline">' + ''.join(cards) + '</ol></body></html>')
+
+
+import argparse
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--tasks-root', type=Path,
+                        default=Path(__file__).resolve().parents[1] / 'ple' / 'tasks')
+    parser.add_argument('--run', default='v2')
+    parser.add_argument('--task', action='append', help='exact direct child task name; repeatable')
+    parser.add_argument('--output', type=Path, required=True, help='new HTML file outside task tree')
+    args = parser.parse_args(argv)
+    try:
+        root, out = args.tasks_root.resolve(), args.output.resolve()
+        if out.is_relative_to(root):
+            raise ValueError('Report may not be written inside task tree')
+        if args.output.suffix.lower() != '.html':
+            raise ValueError('Output must have .html extension')
+        if args.output.exists() or args.output.is_symlink():
+            raise ValueError('Output already exists; choose a fresh path')
+        events = scan(root, args.run, args.task)
+        if not events:
+            raise ValueError(f'No retained evidence observations for {args.run}')
+        selected = selected_reports(root, args.run, events)
+        page = render_html(root, args.run, events, selected)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with out.open('x', encoding='utf-8') as f:
+            f.write(page)
+        print(f'Wrote {out}: {len(events)} observations across {len({e.task for e in events})} tasks; '
+              f'{len(selected)} selected reports')
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
