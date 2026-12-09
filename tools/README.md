@@ -17,8 +17,26 @@ The vertical rail is ordered by saved file mtime (UTC), not execution timestamps
 
 The scan excludes private payloads, source files, environments, symlinks and logs. The panel includes bounded, allowlisted structured fields from basis registers, candidates, receipts, comparisons, coverage and artifact reports: requirement identifiers, counts, statuses, numeric observations/limits, units and artifact names/hashes when present. Raw text, method/evidence strings, bindings and application records are not embedded. Other records display metadata only. The HTML uses a self-contained CSP-hashed script; no external assets or runtime dependencies beyond Python 3.10+.
 
-Tests (synthetic, offline):
+# Observed agent execution flow (second run)
+
+The separate event-driven viewer reconstructs adjacency from retained Hermes worker transcript records, not from the schematic workflow or file timestamps. For the current second run:
 
 ```sh
-python3 -m unittest discover -s tests -p 'test_evidence_timeline.py' -v
+python3 tools/agent_trace_flow.py \
+  --trace-root "$HOME/.hermes/profiles/peon/cache/delegation/live" \
+  --log-offset=+08:00 \
+  --batch deleg_35e39463 --batch deleg_76840c26 --batch deleg_ead1a5ce \
+  --batch deleg_f164058d --batch deleg_0525cd1f --batch deleg_e5dec86c \
+  --batch deleg_cbdec8e5 --batch deleg_5a973da6 --batch deleg_0f0797d6 \
+  --batch deleg_20840a97 --output output/evidence-event-driven-v2.html
+```
+
+Use a fresh output name for repeat generation. The CLI binds second-run goal headers to exact task directories; it rejects duplicates or missing transcripts instead of assigning a guessed trace. `--task` can be repeated. `--batch` restricts source batches, and is optional if each requested task has exactly one matching second-run log. Set the explicit offset to the actual log timezone; the source header has no offset. The generated file is offline and contains 29 task traces for this run, with sanitized logger metadata (timestamp, line number, role, tool name, outcome and duration), not raw prompts, reasoning, tool arguments or result bodies. The original schematic viewer remains available.
+
+Choose one task or the aggregate graph. Directed arrows and self-loops count actual adjacent records within each transcript. Clicking an observed edge count shows its original line pairs; clicking a node or searching a tool/role highlights the trace sequence without inventing new adjacency. Consecutive same-class records are grouped but retain every line in the detail view. Evidence file mtimes are separate observations in the same report, including parent review after worker completion; they are not stitched into the execution graph as causal edges. Logger OK does not mean a gate passed, and worker completion does not establish task acceptance. This historical reconstruction does not capture parent actions for which worker transcripts do not exist, or link parallel tool calls and results without correlation IDs.
+
+Full utility tests:
+
+```sh
+python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
