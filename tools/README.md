@@ -7,7 +7,9 @@ python3 tools/evidence_timeline.py --task data-center-site-model --output output
 python3 tools/evidence_timeline.py --run v2 --output output/evidence-timeline-all-v2.html
 ```
 
-Open the HTML file locally. Each task has its own time rail, with elapsed time measured from its first retained observation. Use the task, stage, kind and status filters, free-text search, or **Selected reports only** to narrow the visible observations. Click an evidence card (or its **View evidence** button) to inspect structured data in the right panel. Reset clears the filters. At narrow screen widths the panel stacks above the timelines.
+Open the HTML file locally. The agent-loop flowchart shows the schematic basis/freeze → candidate → verify/gates → compare/revise → candidate feedback loop, plus negative controls, publication, parent review and continuations. Its node counts are the actual retained observations in the current task/filter scope, not inferred causal edges or proof of execution. Click a node (or use the **Loop step** filter) to inspect that step's evidence, and click it again to clear the step filter.
+
+Each task has its own time rail, with elapsed time measured from its first retained observation. Use the task, stage, kind and status filters, free-text search, or **Selected reports only** to narrow the visible observations. Click an evidence card (or its **View evidence** button) to inspect structured data in the right panel. Reset clears the filters. At narrow screen widths the panel stacks above the timelines.
 
 Repeat `--task` for a subset, or omit it for all tasks with retained observations. `--tasks-root` overrides `ple/tasks`; `--run` selects a retained `vN_evidence/` directory (default `v2`). Explicitly selected tasks without retained milestone files are errors. Use a fresh `.html` output path outside the task tree; existing reports are never overwritten. No action rewrites the evidence or accesses task apps.
 

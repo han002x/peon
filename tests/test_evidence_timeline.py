@@ -290,3 +290,55 @@ class TimelineTest(unittest.TestCase):
         self.assertNotIn('PRIVATE-MARKER', page)
         self.assertIn('id="evidence-data"', page)
         self.assertIn('aria-pressed', page)
+
+    def test_agent_loop_partitions_observations(self):
+        examples = {
+            'basis.json': 'basis',
+            'register-receipt.json': 'basis',
+            'initial/candidate.json': 'candidate',
+            'revision1/candidate.json': 'candidate',
+            'revision1/coverage-report.json': 'verify',
+            'revision1/artifact-report.json': 'verify',
+            'revision1/comparison.json': 'revise',
+            'negative_parent/coverage.json': 'negative',
+            'published/candidate.json': 'publish',
+            'parent_review/coverage.json': 'parent',
+            'approved_recheck/coverage.json': 'continue',
+            'app_applied/summary.json': 'continue',
+            'misc/summary.json': 'other',
+        }
+        for index, rel in enumerate(examples):
+            self.item('alpha', rel, index + 1)
+        events = et.scan(self.root)
+        self.assertEqual([et.loop_step(e) for e in events], list(examples.values()))
+
+    def test_agent_loop_diagram_and_filter_match_event_counts(self):
+        from html.parser import HTMLParser
+        for i, path in enumerate(('basis.json', 'initial/candidate.json', 'initial/coverage.json', 'revision1/comparison.json', 'published/coverage.json', 'parent_review/coverage.json')):
+            self.item('alpha', path, i+1)
+        self.item('beta', 'initial/candidate.json', 10)
+        page = et.render_html(self.root, 'v2', et.scan(self.root), set())
+
+        class Flow(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.nodes = {}
+                self.rows = []
+                self.ids = set()
+            def handle_starttag(self, tag, attrs):
+                a = dict(attrs)
+                if a.get('id'):
+                    self.ids.add(a['id'])
+                if 'data-flow-node' in a:
+                    self.nodes[a['data-flow-node']] = int(a['data-count'] or 0)
+                if tag == 'li' and 'event' in (a.get('class') or '').split():
+                    self.rows.append(a['data-loop'])
+        parser = Flow()
+        parser.feed(page)
+        self.assertTrue({'agent-loop', 'filter-loop'} <= parser.ids)
+        self.assertEqual(sum(parser.nodes.values()), len(parser.rows))
+        self.assertEqual(parser.nodes['candidate'], 2)
+        self.assertEqual(parser.nodes['revise'], 1)
+        self.assertEqual(parser.nodes['negative'], 0)
+        self.assertIn('data-flow-edge="revise-candidate"', page)
+        self.assertIn('schematic', page.lower())

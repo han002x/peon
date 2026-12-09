@@ -113,6 +113,39 @@ def stage_for(path):
     return 'other'
 
 
+FLOW_STEPS = {
+    'basis': ('Basis & freeze', 12, 18),
+    'candidate': ('Candidate', 280, 18),
+    'verify': ('Verify & gates', 548, 18),
+    'negative': ('Negative control', 12, 146),
+    'revise': ('Compare / revise', 280, 146),
+    'publish': ('Publish candidate', 548, 146),
+    'other': ('Other records', 12, 274),
+    'continue': ('Continuation / app', 280, 274),
+    'parent': ('Parent review', 548, 274),
+}
+
+
+def loop_step(event):
+    """Assign each observation to one conceptual workflow step, not a causal trace."""
+    stage = stage_for(event.path)
+    by_stage = {'negative control': 'negative', 'approved continuation': 'continue',
+                'application': 'continue', 'parent review': 'parent', 'publication': 'publish'}
+    if stage in by_stage:
+        return by_stage[stage]
+    if event.kind in ('basis', 'freeze', 'manifest'):
+        return 'basis'
+    if event.kind == 'candidate':
+        return 'candidate'
+    if event.kind in ('coverage', 'artifact', 'native'):
+        return 'verify'
+    if event.kind == 'comparison' or stage.startswith('revision '):
+        return 'revise'
+    if event.kind in ('app-readback', 'continuation'):
+        return 'continue'
+    return 'other'
+
+
 import json
 import math
 
@@ -304,6 +337,21 @@ header { border-bottom: 1px solid #888; margin-bottom: 1.5rem; }
 .filters .checkbox { flex-direction: row; align-items: center; gap: .25rem; }
 .layout { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(290px, 1fr); gap: 1.4rem; align-items: start; }
 .timeline-list { min-width: 0; }
+.flow-card { border: 1px solid #888; border-radius: .65rem; padding: .85rem; margin: .5rem 0 1.5rem; }
+.flow-card h2 { margin: 0 0 .2rem; font-size: 1.2rem; }
+.flow-card p { margin: .35rem 0; font-size: .9rem; }
+.flow-svg { width: 100%; height: auto; display: block; margin: .5rem 0; font-family: system-ui, sans-serif; }
+.flow-node { cursor: pointer; }
+.flow-node rect { fill: color-mix(in srgb, currentColor 5%, transparent); stroke: currentColor; stroke-opacity: .55; stroke-width: 1.5; }
+.flow-node.active rect { stroke: #4f8ee1; stroke-opacity: 1; stroke-width: 3; fill: color-mix(in srgb, #4f8ee1 16%, transparent); }
+.flow-node:focus { outline: none; }
+.flow-node:focus rect { stroke: #4f8ee1; stroke-width: 3; }
+.flow-node.empty { opacity: .48; }
+.flow-title { font-size: 15px; font-weight: 650; fill: currentColor; pointer-events: none; }
+.flow-count { font-size: 13px; fill: currentColor; pointer-events: none; }
+.flow-edge { fill: none; stroke: currentColor; stroke-opacity: .65; stroke-width: 1.8; }
+.flow-edge.optional { stroke-dasharray: 5 4; }
+.edge-label { font-size: 11px; fill: currentColor; }
 .event { cursor: pointer; }
 .event button { font: inherit; border: 1px solid #888; border-radius: .25rem; padding: .25rem .5rem; margin-top: .4rem; cursor: pointer; }
 .event.active { background: color-mix(in srgb, #4f8ee1 13%, transparent); box-shadow: inset 0 0 0 1px #4f8ee1; }
@@ -323,6 +371,7 @@ SCRIPT = '''
   const groups = Array.from(document.querySelectorAll('.task-timeline'));
   const rows = Array.from(document.querySelectorAll('.event'));
   const fields = ['task', 'stage', 'kind', 'status'];
+  const flowNodes = Array.from(document.querySelectorAll('[data-flow-node]'));
   let active = null;
   function select(row) {
     if (active) {
@@ -349,14 +398,18 @@ SCRIPT = '''
   function filter() {
     const query = byId('filter-query').value.trim().toLowerCase();
     const onlySelected = byId('filter-selected').checked;
+    const loop = byId('filter-loop').value;
+    const counts = Object.fromEntries(flowNodes.map(node => [node.dataset.flowNode, 0]));
     let visible = 0;
     for (const row of rows) {
       const matches = fields.every(field => {
         const value = byId('filter-' + field).value;
         return !value || row.dataset[field] === value;
       });
-      row.hidden = !(matches && (!onlySelected || row.dataset.selected === 'true') &&
-                    (!query || row.textContent.toLowerCase().includes(query)));
+      const context = matches && (!onlySelected || row.dataset.selected === 'true') &&
+                     (!query || row.textContent.toLowerCase().includes(query));
+      if (context) counts[row.dataset.loop]++;
+      row.hidden = !(context && (!loop || row.dataset.loop === loop));
       if (!row.hidden) visible++;
     }
     let taskCount = 0;
@@ -368,6 +421,14 @@ SCRIPT = '''
     }
     byId('filter-count').textContent = `${visible} of ${rows.length} observations · ${taskCount} tasks`;
     byId('no-results').hidden = visible !== 0;
+    for (const node of flowNodes) {
+      const key = node.dataset.flowNode;
+      node.dataset.count = String(counts[key]);
+      node.querySelector('.flow-count').textContent = `${counts[key]} observations`;
+      node.classList.toggle('active', loop === key);
+      node.classList.toggle('empty', counts[key] === 0);
+      node.setAttribute('aria-pressed', String(loop === key));
+    }
     if (!active || active.hidden) {
       select(rows.find(row => !row.hidden && row.dataset.selected === 'true') || rows.find(row => !row.hidden) || null);
     }
@@ -376,6 +437,17 @@ SCRIPT = '''
   form.addEventListener('input', filter);
   form.addEventListener('change', filter);
   byId('filter-reset').addEventListener('click', () => { form.reset(); filter(); });
+  for (const node of flowNodes) {
+    function toggle() {
+      const control = byId('filter-loop');
+      control.value = control.value === node.dataset.flowNode ? '' : node.dataset.flowNode;
+      filter();
+    }
+    node.addEventListener('click', toggle);
+    node.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
+    });
+  }
   for (const row of rows) row.addEventListener('click', () => {
     select(row);
     if (window.matchMedia('(max-width: 700px)').matches) byId('evidence-panel').scrollIntoView({block: 'start'});
@@ -392,11 +464,52 @@ def render_filters(options):
                        for v in sorted(options[key]))
         controls.append(f'<label for="filter-{key}">{key.title()}'
                         f'<select id="filter-{key}"><option value="">All</option>{opts}</select></label>')
+    loop_opts = ''.join(f'<option value="{key}">{escape(label)}</option>'
+                        for key, (label, _, _) in FLOW_STEPS.items())
+    controls.append('<label for="filter-loop">Loop step<select id="filter-loop"><option value="">All</option>'
+                    + loop_opts + '</select></label>')
     return ('<form id="filters" class="filters" aria-label="Timeline filters">' + ''.join(controls) +
             '<label for="filter-query">Search<input type="search" id="filter-query" placeholder="Task or evidence path"></label>'
             '<label class="checkbox"><input type="checkbox" id="filter-selected"> Selected reports only</label>'
             '<button type="button" id="filter-reset">Reset</button></form>'
             '<p id="filter-count" role="status" aria-live="polite"></p><p id="no-results" hidden>No matching evidence.</p>')
+
+
+def render_flowchart(counts):
+    # Schematic edges describe the workflow, not inferred transitions between saved files.
+    edges = (
+        ('basis-candidate', 'M212 52 H280', False),
+        ('candidate-verify', 'M480 52 H548', False),
+        ('verify-revise', 'M590 86 V112 H445 V146', False),
+        ('revise-candidate', 'M326 146 V86', False),
+        ('candidate-negative', 'M294 86 V120 H112 V146', True),
+        ('verify-publish', 'M650 86 V146', False),
+        ('publish-parent', 'M648 214 V274', False),
+        ('parent-continue', 'M548 308 H480', True),
+    )
+    paths = ''.join(f'<path class="flow-edge{" optional" if optional else ""}" data-flow-edge="{name}" d="{d}" marker-end="url(#flow-arrow)"/>'
+                    for name, d, optional in edges)
+    nodes = []
+    for key, (label, x, y) in FLOW_STEPS.items():
+        count = counts.get(key, 0)
+        nodes.append(f'<g class="flow-node{" empty" if not count else ""}" data-flow-node="{key}" data-count="{count}" '
+                     f'role="button" tabindex="0" aria-label="Filter {escape(label, quote=True)}" aria-pressed="false">'
+                     f'<rect x="{x}" y="{y}" width="200" height="68" rx="9"/>'
+                     f'<text class="flow-title" x="{x+100}" y="{y+27}" text-anchor="middle">{escape(label)}</text>'
+                     f'<text class="flow-count" x="{x+100}" y="{y+49}" text-anchor="middle">{count} observations</text></g>')
+    return ('<section class="flow-card" id="agent-loop" aria-label="Agent loop flowchart">'
+            '<h2>Agent loop flowchart</h2><p>Choose a task in the filter, then click a step to inspect its evidence. '
+            'Counts reflect the current filters except the loop-step filter. Click the same step again to clear it.</p>'
+            '<svg class="flow-svg" viewBox="0 0 760 354" aria-label="Basis, candidate, verification, revision feedback and publication workflow">'
+            '<defs><marker id="flow-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">'
+            '<path d="M0 0 L10 5 L0 10 Z" fill="currentColor"/></marker></defs>' + paths +
+            '<text class="edge-label" x="484" y="105">targeted revision</text>'
+            '<text class="edge-label" x="333" y="134">recheck</text>'
+            '<text class="edge-label" x="655" y="123">select best</text>'
+            '<text class="edge-label" x="120" y="115">challenge copy</text>' + ''.join(nodes) + '</svg>'
+            '<p class="muted">Schematic agent workflow, not a reconstructed causal trace. Every saved observation is assigned to exactly one step. '
+            'Revision counts are comparison/other revision records; candidates and gates remain in their respective steps. '
+            'Publication may contain a partial candidate; a missing record does not prove a step was skipped.</p></section>')
 
 
 def timestamp(ns):
@@ -409,12 +522,15 @@ def render_html(root, run, events, selected):
     groups = {}
     origins = {}
     options = {key: set() for key in ('task', 'stage', 'kind', 'status')}
+    flow_counts = {key: 0 for key in FLOW_STEPS}
     for e in events:
         cards = groups.setdefault(e.task, [])
         origin = origins.setdefault(e.task, e.mtime_ns)
         status, count, version = summarize(root, e)
         marked = (e.task, e.path) in selected
         stage = stage_for(e.path)
+        loop = loop_step(e)
+        flow_counts[loop] += 1
         values = {'task': e.task, 'stage': stage, 'kind': e.kind, 'status': status}
         for key, value in values.items():
             options[key].add(value)
@@ -422,11 +538,11 @@ def render_html(root, run, events, selected):
         stamp = timestamp(e.mtime_ns)
         elapsed = (e.mtime_ns - origin) / 1_000_000_000
         labels = ' · '.join(x for x in (stage, e.kind, status, count, version) if x)
-        payload = {**values, 'path': e.path, 'timestamp': stamp, 'coverage': count,
+        payload = {**values, 'loop': loop, 'path': e.path, 'timestamp': stamp, 'coverage': count,
                    'selected': marked, 'details': evidence_details(root, e)}
         evidence = escape(json.dumps(payload, ensure_ascii=True, allow_nan=False, separators=(',', ':')), quote=True)
         cards.append(
-            f'<li class="event {escape(status)}{" selected" if marked else ""}" {attributes} data-selected="{str(marked).lower()}" data-evidence="{evidence}">'
+            f'<li class="event {escape(status)}{" selected" if marked else ""}" {attributes} data-loop="{loop}" data-selected="{str(marked).lower()}" data-evidence="{evidence}">'
             f'<div class="time"><time datetime="{escape(stamp, quote=True)}">{escape(stamp)}</time>'
             f' · +{elapsed:.3f} s</div><strong>{escape(e.task)}</strong>'
             + ('<span class="badge">SELECTED</span>' if marked else '')
@@ -459,7 +575,7 @@ def render_html(root, run, events, selected):
             'or unreadable; gray: recorded metadata only. Coverage is local mandatory checks, not a benchmark score. '
             'SELECTED is the matching batch-summary pointer, not necessarily the latest observation. '
             'Negative controls intentionally test bad candidates. Native-format artifact limitations remain separate.</p></header>'
-            + render_filters(options) + '<main class="layout"><div class="timeline-list">' + timelines + '</div>' + panel + '</main><script>' + SCRIPT + '</script></body></html>')
+            + render_filters(options) + '<main class="layout"><div class="timeline-list">' + render_flowchart(flow_counts) + timelines + '</div>' + panel + '</main><script>' + SCRIPT + '</script></body></html>')
 
 
 import argparse
