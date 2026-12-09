@@ -32,6 +32,49 @@ task-agnostic and do not inspect verifier data.
 Run the local synthetic workflow tests with `python3 -m unittest -v
 test_engineering_workflow`. These tests do not measure benchmark performance.
 
+### Opt-in local step trace
+
+For an authorized local diagnostic run only, set `PLE_HARNESS_TRACE=1` **in
+the serve process environment**. For `run_direct.py`, which forwards only
+model configuration and the submission's `env` mapping, use a private local
+copy of the harness with `env: {PLE_HARNESS_TRACE: "1"}` added to (or merged
+with) its existing submission environment and select that copy via `--harness`.
+Setting the host shell variable alone does not pass it to the container. Do
+not enable this for benchmark submissions. The default is unchanged.
+
+The harness installs `trace_journal.py` beside the ledger helper in the task
+container, and the local-only system note tells Pi where to use it. It is an
+explicit metadata journal, not an automatic trace of arbitrary commands.
+For example, in a **synthetic** authorized task workdir with an existing
+`basis.json` and a report to be produced:
+
+```bash
+# $HELPER_DIR is the actual private /tmp/ple-engineering-* directory from the prompt.
+J="$HELPER_DIR/trace_journal.py"
+step=(python3 "$J" --root "$PWD" --journal "$HELPER_DIR/worker.jsonl" \
+  --run local --task task --actor worker --step check1 --attempt initial --action verify)
+"${step[@]}" begin --files basis.json
+# Synthetic fixture only: in real work run the actual independent check instead.
+printf '%s\n' '{"status":"fail"}' > synthetic-report.json
+rc=$?
+"${step[@]}" finish --status exited --exit-code "$rc" \
+  --files synthetic-report.json --gate-report synthetic-report.json
+```
+
+Use actual authorized roots (not `/filesystem` unless that is your authorized
+task root), actor/step dependencies, and real report paths. Never record
+secrets, hidden data, raw commands, or file contents. Omit `--files` for unknown
+I/O; supply `--files` without paths for known empty I/O. An absent report is
+not a pass. The journal is outside graded output. On a noncancelled run, the
+runner makes a bounded, best-effort export of the validated `local/task/worker`
+stream as `HARNESS_STEP_V1` messages via `Session.log`. The existing local
+relay prefixes these messages `harness: ` in `harness.log`; retention or
+scrubbing can cause gaps, so the viewer must validate sequence and scope. No
+raw journal files or additional artifact contents are exported. See
+[`HARNESS_TRACE_PROTOCOL.md`](../tools/HARNESS_TRACE_PROTOCOL.md) for the
+Hermes worker/parent protocol. Test the synthetic adapter with
+`python3 -m unittest -v test_harness_workflow test_engineering_workflow`.
+
 Because Pi runs inside the serve container while the project files live in the
 task container, the TypeScript extension `task-tools.ts` overrides Pi's `read`,
 `write`, `edit`, and `bash` tools to execute inside the task container via the

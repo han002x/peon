@@ -1,3 +1,27 @@
+# Harness workflow debugger
+
+For a single interactive diagram of the higher-level harness workflow, open the generated standalone HTML locally:
+
+```sh
+python3 tools/harness_debugger.py --run v2 \
+  --trace-root "$HOME/.hermes/profiles/peon/cache/delegation/live" \
+  --log-offset=+08:00 --output output/harness-debugger-v2.html
+```
+
+Select a task, zoom or drag the canvas, expand/collapse attempts, and use Previous/Next or the blocker button to navigate. Select a step for its input/output counts, gate evidence, trace references and missing information. Task instructions and input-file inventory are available separately. Use a fresh output filename on each generation; relative source-file links depend on the report location.
+
+Historical v2 steps are reconstructed from retained file observations and optional timestamp-near worker markers. They are **not a recorded causal workflow**: actual input/output relationships are unknown where no journal exists. The selected coverage report is identified independently of other gate outcomes. The diagram separates revision attempts, negative controls and gaps rather than implying a successful run.
+
+For a future authorized run, follow [the explicit journal protocol](HARNESS_TRACE_PROTOCOL.md) at kickoff and during worker/parent execution, then generate a report from the actual per-actor streams:
+
+```sh
+python3 tools/harness_debugger.py --run v3 --output output/harness-debugger-v3.html
+```
+
+For a retained Pi harness log containing opt-in `HARNESS_STEP_V1` markers, use `--direct-log PATH --task TASK` with the intended `--run` and a new output path. The explicit actor dependencies and observed actor order have distinct edge styles. Missing, changed and unassociated evidence remains visible. Pi export is best-effort and subject to log retention; it does not reconstruct omitted steps. See [the harness README](../my-harness/README.md) for opt-in diagnostics. Neither trace format certifies engineering correctness or represents official grading.
+
+The earlier supporting views below remain available.
+
 # Engineering evidence timeline
 
 From repository root:

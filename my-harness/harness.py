@@ -42,6 +42,7 @@ import tempfile
 from typing import Any
 
 import taskbridge
+import trace_journal
 
 HERE = pathlib.Path(__file__).resolve().parent
 # npm ci, from package-lock.json
@@ -123,6 +124,23 @@ the chosen files to their required locations before finishing.
 or semantic validation. The helper never replaces discipline-specific checks.
 Use project-specified formats and file paths for all final deliverables.
 """
+TRACE_NOTE = """
+
+For this local diagnostic run only, the sibling trace_journal.py can record
+higher-level steps independently of the ledger. Use --run local --task task
+--actor worker and --journal {journal}, outside the deliverable. The task ID is
+opaque; do not infer benchmark identity. Use an explicitly authorized workdir
+as --root, actual relative input/output paths under it, an explicit attempt
+and action, and a unique step ID. Record begin before work and finish after
+with the actual exit and gate report if available. Unknown I/O is not empty.
+Link only explicitly known dependencies. Run the sibling script with --help
+for flags. Preserve the workflow, gate decisions, and deadline; do not invent
+steps or record secrets, raw commands, hidden files, or arbitrary results.
+"""
+
+
+def trace_enabled() -> bool:
+  return os.environ.get('PLE_HARNESS_TRACE') == '1'
 
 
 def note(session: taskbridge.Session, helper: str | None = None) -> str:
@@ -141,6 +159,8 @@ def note(session: taskbridge.Session, helper: str | None = None) -> str:
   text = NOTE.format(workdir=session.workdir)
   if helper:
     text += WORKFLOW_NOTE.format(helper=helper)
+    if trace_enabled():
+      text += TRACE_NOTE.format(journal=str(pathlib.PurePosixPath(helper).with_name('worker.jsonl')))
   if left is None:
     return text
   return text + TIME_NOTE.format(minutes=int(left // 60))
@@ -155,6 +175,11 @@ async def install_workflow(session: taskbridge.Session) -> str | None:
       raise RuntimeError('could not create task workflow directory')
     path = directory + '/engineering_workflow.py'
     await session.write_file(path, (HERE / 'engineering_workflow.py').read_bytes())
+    if trace_enabled():
+      try:
+        await session.write_file(directory + '/trace_journal.py', (HERE / 'trace_journal.py').read_bytes())
+      except (taskbridge.TaskError, OSError) as exc:
+        await session.log('harness journal helper unavailable: ' + type(exc).__name__)
     return path
   except (taskbridge.TaskError, OSError, RuntimeError) as exc:
     await session.log(f'engineering workflow helper unavailable: {exc}')
@@ -306,6 +331,27 @@ class Run:
       await self.on_event(event)
 
 
+async def export_workflow_journal(session: taskbridge.Session, helper: str | None) -> bool:
+  """Send only validated explicit step metadata over the existing log channel."""
+  if not helper or session.cancelled.is_set():
+    return False
+  try:
+    raw = await session.read_file(str(pathlib.PurePosixPath(helper).with_name('worker.jsonl')))
+    if len(raw) > 8 * 1024 * 1024 or (raw and not raw.endswith(b'\n')):
+      raise ValueError('Invalid journal size or incomplete record')
+    rows = [trace_journal.strict_json(line) for line in raw.splitlines()]
+    trace_journal.validate_stream(rows, ('local', 'task', 'worker'))
+    for row in rows:
+      if session.cancelled.is_set():
+        return False
+      await session.log('HARNESS_STEP_V1 ' + trace_journal.encode_record(row).rstrip('\n'))
+    return bool(rows)
+  except (OSError, ValueError, TypeError, KeyError, RuntimeError, taskbridge.TaskError) as exc:
+    if not session.cancelled.is_set():
+      await session.log('harness journal unavailable: '+type(exc).__name__)
+    return False
+
+
 async def solve(session: taskbridge.Session) -> str:
   """Runs Pi on a single task and returns the final response.
 
@@ -369,16 +415,33 @@ async def solve(session: taskbridge.Session) -> str:
           note(session, helper),
       ]
       run = Run(session, model)
-      done = await taskbridge.run_process(
-          argv,
-          session,
-          env=env,
-          cwd=str(work),
-          on_line=run.on_line,
-          stdin=session.instruction.encode(),
-          stop_before_sec=STOP_BEFORE_SEC,
-          log_prefix="pi: ",
-      )
+      cancelling = False
+      try:
+        done = await taskbridge.run_process(
+            argv,
+            session,
+            env=env,
+            cwd=str(work),
+            on_line=run.on_line,
+            stdin=session.instruction.encode(),
+            stop_before_sec=STOP_BEFORE_SEC,
+            log_prefix="pi: ",
+        )
+      except (asyncio.CancelledError, taskbridge.Cancelled):
+        cancelling = True
+        raise
+      finally:
+        if trace_enabled() and helper and not cancelling and not session.cancelled.is_set():
+          left = session.time_left()
+          budget = 5 if left is None else min(5, left - 1)
+          if budget > 0:
+            try:
+              await asyncio.wait_for(export_workflow_journal(session, helper), budget)
+            except (asyncio.CancelledError, taskbridge.Cancelled):
+              raise
+            except Exception:
+              # Diagnostics are best-effort and must not override solver results.
+              pass
   if not run.replies:
     raise RuntimeError(
         f"pi exited with {done.code} before the model answered:"
