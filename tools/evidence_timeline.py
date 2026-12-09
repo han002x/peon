@@ -108,3 +108,47 @@ def stage_for(path):
                                         'artifact_manifest.json'):
         return 'setup'
     return 'other'
+
+
+import json
+
+MAX_BYTES = 32 * 1024 * 1024
+GATE_KINDS = {'freeze', 'coverage', 'artifact', 'comparison'}
+GATE_STATES = {'pass', 'fail', 'unresolved'}
+
+
+def summarize(root, event, max_bytes=MAX_BYTES):
+    if event.kind not in GATE_KINDS:
+        return 'recorded', '', ''
+    root = Path(root).resolve()
+    path = root / event.task / event.path
+    try:
+        # Reject a swapped-out symlink (including an ancestor nested under root).
+        if path.resolve() != path or not regular(path) or path.stat().st_size > max_bytes:
+            return 'unreadable', '', ''
+        with path.open('rb') as f:
+            raw = f.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            return 'unreadable', '', ''
+        data = json.loads(raw)
+        if not isinstance(data, dict) or data.get('status') not in GATE_STATES:
+            return 'unreadable', '', ''
+        result = data['status']
+        count = version = ''
+        if event.kind == 'coverage':
+            m = data.get('mandatory', {})
+            if not isinstance(m, dict):
+                return 'unreadable', '', ''
+            passed, total = m.get('passed'), m.get('total')
+            if type(passed) is not int or type(total) is not int or not 0 <= passed <= total:
+                return 'unreadable', '', ''
+            buckets = [m.get(k) for k in ('failed', 'unresolved', 'missing')]
+            if not all(isinstance(b, list) for b in buckets) or passed + sum(map(len, buckets)) != total:
+                return 'unreadable', '', ''
+            count = f'{passed}/{total}'
+            v = data.get('candidate_version')
+            if isinstance(v, str) and re.fullmatch(r'[\w. -]{1,80}', v):
+                version = v
+        return result, count, version
+    except (OSError, ValueError, TypeError, RecursionError):
+        return 'unreadable', '', ''

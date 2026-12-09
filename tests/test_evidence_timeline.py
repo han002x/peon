@@ -75,3 +75,34 @@ class TimelineTest(unittest.TestCase):
         for path, expected in examples.items():
             with self.subTest(path=path):
                 self.assertEqual(et.stage_for(path), expected)
+
+    def test_gate_summaries(self):
+        import json
+        p = self.item('a', 'revision1/coverage.stdout', 10, json.dumps({
+            'status': 'unresolved', 'candidate_version': 'r1',
+            'mandatory': {'total': 4, 'passed': 2, 'failed': ['bad'],
+                          'unresolved': ['unknown'], 'missing': []},
+            'results': [{'secret': 'PRIVATE-MARKER'}],
+        }))
+        event = et.scan(self.root, 'v2')[0]
+        self.assertEqual(et.summarize(self.root, event), ('unresolved', '2/4', 'r1'))
+        p.write_text('{not json}', encoding='utf-8')
+        self.assertEqual(et.summarize(self.root, event), ('unreadable', '', ''))
+        p.write_text(json.dumps({'status': 'pass', 'mandatory': {'total': 1, 'passed': 2}}))
+        self.assertEqual(et.summarize(self.root, event)[0], 'unreadable')
+
+
+    def test_metadata_only_and_size_limit(self):
+        p = self.item('a', 'candidate.json', 10, 'PRIVATE-MARKER')
+        self.item('a', 'artifact.json', 20, '{"status":"unresolved","results":[]}')
+        self.item('a', 'register-receipt.json', 30, '{"status":"pass"}')
+        event, artifact, receipt = et.scan(self.root, 'v2')
+        p.unlink()  # metadata-only event must not try to open stale/missing file
+        self.assertEqual(et.summarize(self.root, event), ('recorded', '', ''))
+        self.assertEqual(et.summarize(self.root, artifact), ('unresolved', '', ''))
+        self.assertEqual(et.summarize(self.root, receipt), ('pass', '', ''))
+        self.assertEqual(et.summarize(self.root, artifact, max_bytes=4)[0], 'unreadable')
+        p = self.root / 'a' / artifact.path
+        p.unlink()
+        p.symlink_to(self.root / 'a' / receipt.path)
+        self.assertEqual(et.summarize(self.root, artifact)[0], 'unreadable')
