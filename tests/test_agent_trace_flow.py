@@ -86,7 +86,9 @@ started: 2026-12-09 23:59:58
                 if a.get('id'):self.ids.add(a['id'])
                 if a.get('id')=='trace-data':self.data=json.loads(a['data-json'] or '{}')
         parser=Page();parser.feed(page)
-        self.assertTrue({'trace-graph','trace-chain','trace-task','trace-evidence','trace-detail','trace-data'}<=parser.ids)
+        self.assertTrue({'trace-graph','trace-chain','trace-task','trace-evidence','trace-detail','trace-data',
+                         'task-instructions-button','task-inputs-button','task-dialog','guide-steps','guide-prev','guide-next',
+                         'detail-readable','task-overview'}<=parser.ids)
         assert parser.data is not None
         self.assertEqual(parser.data['tasks']['alpha']['edges'], trace.transitions({'alpha':worker}))
         self.assertEqual(sum(x['count'] for x in parser.data['tasks']['alpha']['edges']),len(worker)-1)
@@ -103,3 +105,35 @@ started: 2026-12-09 23:59:58
             p=subprocess.run(cmd,capture_output=True,text=True);self.assertEqual(p.returncode,0,p.stderr);self.assertIn('2 recorded log events',p.stdout)
             old=out.read_bytes();self.assertNotEqual(subprocess.run(cmd,capture_output=True).returncode,0);self.assertEqual(out.read_bytes(),old)
             inside=evidence/'bad.html';p=subprocess.run(cmd[:-1]+[str(inside)],capture_output=True,text=True);self.assertNotEqual(p.returncode,0);self.assertFalse(inside.exists())
+
+    def test_task_context_includes_original_brief_and_only_public_input_inventory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/'tasks'; task=root/'alpha'; task.mkdir(parents=True)
+            (task/'instruction.md').write_text('Original brief <literal>\n')
+            for name in ('environment/files/Design/plan.pdf', 'environment/filesystem/project/task.md',
+                         'environment/filesystem/project/input/drawing.png', 'environment/filesystem/project/output/result.pdf',
+                         'environment/filesystem/project/oracle_client.py', 'environment/files/.env',
+                         'environment/filesystem/project/tests/hidden.pdf', 'environment/files/token.txt',
+                         'environment/tools/.apps_data/openproject/WorkPackage.csv', 'environment/tools/.apps_data/openproject/User.csv'):
+                p=task/name; p.parent.mkdir(parents=True,exist_ok=True);p.write_text('NOT-EMBEDDED')
+            (task/'environment/files/alias.pdf').symlink_to(task/'environment/files/token.txt')
+            ctx=trace.task_context(root,'alpha',Path(tmp)/'output/report.html')
+            self.assertEqual(ctx['instruction']['text'],'Original brief <literal>\n')
+            paths={x['path'] for x in ctx['inputs']}
+            self.assertEqual(paths,{'environment/files/Design/plan.pdf','environment/filesystem/project/task.md','environment/filesystem/project/input/drawing.png','environment/tools/.apps_data/openproject/WorkPackage.csv'})
+            self.assertNotIn('NOT-EMBEDDED',json.dumps(ctx))
+            self.assertTrue(all(x['href'].startswith('../tasks/alpha/') for x in ctx['inputs']))
+
+    def test_walkthrough_keeps_each_observed_record_and_separate_provenance(self):
+        rows=[{'timestamp':'2026-01-01T00:00:00Z','stage':'setup','kind':'basis','status':'recorded','path':'v2_evidence/basis.json'},
+              {'timestamp':'2026-01-01T00:00:01Z','stage':'setup','kind':'freeze','status':'pass','path':'v2_evidence/register-receipt.json'},
+              {'timestamp':'2026-01-01T00:00:02Z','stage':'initial','kind':'coverage','status':'fail','path':'v2_evidence/initial/coverage.json'},
+              {'timestamp':'2026-01-01T00:00:03Z','stage':'revision 1','kind':'candidate','status':'recorded','path':'v2_evidence/revision1/candidate.json'},
+              {'timestamp':'2026-01-01T00:00:04Z','stage':'parent review','kind':'coverage','status':'pass','selected':True,'path':'v2_evidence/parent_review/coverage.json'}]
+        steps=trace.walkthrough(rows)
+        self.assertEqual([i for s in steps for i in s['records']],list(range(len(rows))))
+        self.assertEqual(steps[0]['records'],[0,1])
+        self.assertEqual(steps[1]['statuses'],{'fail':1})
+        self.assertEqual(steps[-1]['selected'],True)
+        self.assertEqual(steps[0]['source_type'],'file mtime')
+        self.assertIn('basis',steps[0]['title'].lower())

@@ -5,6 +5,8 @@ from collections import Counter
 from pathlib import Path
 import re
 import stat
+import os
+from urllib.parse import quote
 
 if __package__:
     from . import evidence_timeline as evidence
@@ -178,6 +180,84 @@ def evidence_records(root, run, traces):
     return output
 
 
+INPUT_EXTENSIONS = {'.pdf','.xlsx','.xls','.docx','.doc','.csv','.eml','.dxf','.sec','.md',
+                    '.txt','.png','.jpg','.jpeg','.xml','.json','.ifc','.ies','.fcstd','.ply',
+                    '.idf','.cc','.hh','.zip'}
+INPUT_EXCLUDED = {'output','submission','tests','test','oracle','solutions','solution','__pycache__','venv','node_modules'}
+SEED_FILES = ('openproject/WorkPackage.csv','openproject/Project.csv','openproject/Version.csv',
+              'wiki_js/Page.csv','wiki_js/Comment.csv','nextcloud_browser/Folder.csv','nextcloud_browser/File.csv')
+
+
+def task_context(root, task, report):
+    """Embed only the task brief; inventory source files without reading their contents."""
+    root=Path(root).resolve(); folder=root/task
+    if folder.parent!=root or folder.resolve()!=folder or not folder.is_dir():
+        raise ValueError('Unsafe task directory')
+    result={'instruction':{'path':'instruction.md','text':None},'inputs':[]}
+    for name in ('instruction.md','instructions.md'):
+        p=folder/name
+        if p.is_file() and not p.is_symlink():
+            result['instruction']['path']=name
+            with p.open('rb') as f: raw=f.read(256*1024+1)
+            if len(raw)>256*1024:
+                result['instruction']['note']='Original brief exceeds preview limit.'
+            else:
+                result['instruction']['text']=raw.decode('utf-8',errors='replace')
+            break
+    def add(p):
+        if p.resolve()!=p or not p.is_relative_to(folder) or not stat.S_ISREG(p.lstat().st_mode):
+            return
+        rel=p.relative_to(folder).as_posix()
+        result['inputs'].append({'path':rel,'bytes':p.stat().st_size,
+                                 'href':quote(os.path.relpath(p,Path(report).resolve().parent),safe='/')})
+    for base in (folder/'environment/files',folder/'environment/filesystem'):
+        if not base.is_dir() or base.resolve()!=base: continue
+        for path,dirs,files in os.walk(base,followlinks=False):
+            path=Path(path)
+            dirs[:]=[d for d in dirs if not d.startswith('.') and d.lower() not in INPUT_EXCLUDED
+                     and not re.search(r'(?i)secret|private|credential|oracle',d) and not (path/d).is_symlink()]
+            for name in files:
+                if name.startswith('.') or re.search(r'(?i)token|password|credential|secret|api[_-]?key|oracle|solution|answer[_-]?key',name): continue
+                if Path(name).suffix.lower() in INPUT_EXTENSIONS or name in ('controlDict','p_rgh','SHA256SUMS'):
+                    add(path/name)
+    for rel in SEED_FILES:
+        p=folder/'environment/tools/.apps_data'/rel
+        if p.is_file(): add(p)
+    result['inputs'].sort(key=lambda x:x['path'])
+    return result
+
+
+GUIDE_LABELS = {
+    'basis':('Establish the requirements basis','The saved register, freeze receipt or manifest establishes the review basis.'),
+    'candidate':('Prepare a candidate','A candidate report was saved for an initial or revised attempt.'),
+    'verify':('Check the candidate','Saved verification records report coverage, artifact integrity or native checks.'),
+    'revise':('Compare attempts','A revision comparison or other revision record was saved. Inspect the recorded differences.'),
+    'negative':('Challenge the verifier','A negative-control record belongs to an intentionally altered candidate; failure can be expected.'),
+    'publish':('Publish and check the delivery','Publication evidence records the selected or delivered candidate and associated checks.'),
+    'parent':('Independent parent review','Parent-review files record an independent recheck or disposition; this is not a reconstructed tool call.'),
+    'continue':('Continue after a hold or app action','Continuation or application records document follow-up work.'),
+    'other':('Retain other evidence','An auxiliary evidence record was retained.'),
+}
+
+
+def walkthrough(rows):
+    """Consecutive stage/step groups in retained mtime order, not a fabricated action trace."""
+    steps=[]
+    for index,row in enumerate(rows):
+        event=evidence.Event('',row['path'],0,row['kind'])
+        step=evidence.loop_step(event)
+        key=(row['stage'],step)
+        if not steps or (steps[-1]['stage'],steps[-1]['step'])!=key:
+            title,description=GUIDE_LABELS[step]
+            steps.append({'stage':key[0],'step':step,'title':title,'description':description,
+                          'source_type':'file mtime','first':row['timestamp'],'last':row['timestamp'],
+                          'records':[],'statuses':{},'selected':False})
+        group=steps[-1];group['records'].append(index);group['last']=row['timestamp']
+        group['statuses'][row['status']]=group['statuses'].get(row['status'],0)+1
+        group['selected']|=bool(row.get('selected'))
+    return steps
+
+
 import argparse
 import base64
 import hashlib
@@ -185,11 +265,13 @@ import json
 from html import escape
 
 
-def render_html(traces, observations, offset):
+def render_html(traces, observations, offset, contexts=None):
     payload={'states':STATES,'all_edges':transitions(traces),'tasks':{}}
     for task, events in traces.items():
+        rows=observations.get(task,[])
         payload['tasks'][task]={'event_count':len(events),'runs':runs(events),
-            'edges':transitions({task:events}),'evidence':observations.get(task,[]),
+            'edges':transitions({task:events}),'evidence':rows,'walkthrough':walkthrough(rows),
+            'context':(contexts or {}).get(task,{'instruction':{'path':'instruction.md','text':None},'inputs':[]}),
             'logger_errors':sum(e.state=='error' for e in events),
             'negative_durations':sum(e.duration_s is not None and e.duration_s<0 for e in events)}
     folder=Path(__file__).resolve().parent
@@ -222,7 +304,8 @@ def main(argv=None):
             raise ValueError('No retained v2 evidence')
         traces=load_traces(logs,tasks,args.log_offset,args.batch)
         observations=evidence_records(root,'v2',traces)
-        page=render_html(traces,observations,args.log_offset)
+        contexts={task:task_context(root,task,output) for task in tasks}
+        page=render_html(traces,observations,args.log_offset,contexts)
         output.parent.mkdir(parents=True,exist_ok=True)
         with output.open('x',encoding='utf-8') as file:
             file.write(page)
