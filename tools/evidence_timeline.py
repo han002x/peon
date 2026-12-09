@@ -185,3 +185,66 @@ def selected_reports(root, run, events):
         return {(t, p) for t, p in seen.items() if t not in duplicates and (t, p) in matches}
     except (OSError, UnicodeError, csv.Error):
         return set()
+
+
+from datetime import datetime, timezone
+from html import escape
+
+CSS = '''
+:root { color-scheme: light dark; font: 15px system-ui, sans-serif; }
+body { max-width: 1050px; margin: 2rem auto; padding: 0 1.2rem; line-height: 1.45; }
+header { border-bottom: 1px solid #888; margin-bottom: 1.5rem; }
+.legend, .muted { opacity: .85; }
+.timeline { list-style: none; margin: 0; padding: 0 0 0 1.2rem; border-left: 3px solid #888; }
+.event { position: relative; border: 1px solid #888; border-left: 5px solid #888;
+         border-radius: .5rem; margin: 0 0 .8rem; padding: .8rem 1rem; }
+.event::before { content: ''; position: absolute; left: -1.65rem; top: 1.3rem;
+                 width: .65rem; height: .65rem; border-radius: 50%; background: #888; }
+.pass { border-left-color: #269b63; } .fail { border-left-color: #d04343; }
+.unresolved, .unreadable { border-left-color: #d18b23; }
+.selected { outline: 2px solid #4f8ee1; }
+.badge { font-weight: 700; font-size: .85rem; border: 1px solid currentColor;
+         border-radius: .25rem; padding: .1rem .35rem; margin-left: .4rem; }
+.path { overflow-wrap: anywhere; font-family: ui-monospace, monospace; font-size: .9rem; }
+.time { font-variant-numeric: tabular-nums; font-size: .95rem; }
+'''
+
+
+def timestamp(ns):
+    sec, frac = divmod(ns, 1_000_000_000)
+    return datetime.fromtimestamp(sec, tz=timezone.utc).strftime('%Y-%m-%dT%H:%M:%S') + f'.{frac:09d}Z'
+
+
+def render_html(root, run, events, selected):
+    events = sorted(events, key=lambda e: (e.mtime_ns, e.task, e.path))
+    origin = events[0].mtime_ns if events else 0
+    cards = []
+    for e in events:
+        status, count, version = summarize(root, e)
+        marked = (e.task, e.path) in selected
+        stage = stage_for(e.path)
+        stamp = timestamp(e.mtime_ns)
+        elapsed = (e.mtime_ns - origin) / 1_000_000_000
+        labels = ' · '.join(x for x in (stage, e.kind, status, count, version) if x)
+        cards.append(
+            f'<li class="event {escape(status)}{" selected" if marked else ""}">'
+            f'<div class="time"><time datetime="{escape(stamp, quote=True)}">{escape(stamp)}</time>'
+            f' · +{elapsed:.3f} s</div><strong>{escape(e.task)}</strong>'
+            + ('<span class="badge">SELECTED</span>' if marked else '')
+            + f'<div>{escape(labels)}</div><div class="path">{escape(e.path)}</div></li>'
+        )
+    title = 'Engineering evidence chronology — ' + run
+    meta = f'{len(events)} observations · {len({e.task for e in events})} tasks · {len(selected)} selected reports'
+    return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'
+            f'<title>{escape(title)}</title><style>{CSS}</style></head><body>'
+            f'<header><h1>{escape(title)}</h1><p>{escape(meta)}</p>'
+            '<p>Time basis: filesystem mtime (UTC), not verified execution time. Copies, edits and restored '
+            'files can shift this order; equal timestamps use task and path as tie-breakers. '
+            'Every row is a saved observation, not necessarily a distinct action.</p>'
+            '<p class="legend">Status is the saved gate result. Green: pass; red: fail; amber: unresolved '
+            'or unreadable; gray: recorded metadata only. Coverage is local mandatory checks, not a benchmark score. '
+            'SELECTED is the matching batch-summary pointer, not necessarily the latest observation. '
+            'Negative controls intentionally test bad candidates. Native-format artifact limitations remain separate.</p></header>'
+            '<ol class="timeline">' + ''.join(cards) + '</ol></body></html>')

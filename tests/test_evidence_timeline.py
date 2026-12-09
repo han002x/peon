@@ -128,3 +128,26 @@ class TimelineTest(unittest.TestCase):
         self.assertEqual(et.selected_reports(self.root, 'v3', events), set())
         f.unlink()
         self.assertEqual(et.selected_reports(self.root, 'v2', events), set())
+
+    def test_html_timeline_escaping_and_order(self):
+        import json
+        self.item('a<img>', 'initial/coverage.json', 2_000_000_000, json.dumps({
+            'status': 'pass', 'candidate_version': 'v2-initial',
+            'mandatory': {'total': 1, 'passed': 1, 'failed': [], 'unresolved': [], 'missing': []},
+            'results': {'secret': 'PRIVATE-MARKER'},
+        }))
+        self.item('a<img>', 'basis.json', 1_000_000_000)
+        self.item('a<img>', 'fixture.env', 3_000_000_000, 'PRIVATE-MARKER')
+        events = et.scan(self.root, 'v2')
+        page = et.render_html(self.root, 'v2', events, {('a<img>', 'v2_evidence/initial/coverage.json')})
+        self.assertLess(page.index('v2_evidence/basis.json'), page.index('v2_evidence/initial/coverage.json'))
+        self.assertIn('1970-01-01T00:00:01.000000000Z', page)
+        self.assertIn('1.000 s', page)
+        self.assertIn('a&lt;img&gt;', page)
+        self.assertNotIn('a<img>', page)
+        self.assertNotIn('PRIVATE-MARKER', page)
+        self.assertIn('1/1', page)
+        self.assertIn('SELECTED', page)
+        self.assertIn('filesystem mtime', page)
+        self.assertIn('not a benchmark score', page)
+        self.assertIn('2 observations', page)
