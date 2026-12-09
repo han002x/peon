@@ -106,3 +106,25 @@ class TimelineTest(unittest.TestCase):
         p.unlink()
         p.symlink_to(self.root / 'a' / receipt.path)
         self.assertEqual(et.summarize(self.root, artifact)[0], 'unreadable')
+
+    def test_selected_summary_pointer_is_exact(self):
+        import csv
+        self.item('a', 'parent-review/coverage-report.json', 10)
+        self.item('a', 'published/coverage.json', 20)
+        self.item('b', 'parent_review/coverage.json', 30)
+        self.item('c', 'parent_review/coverage.json', 40)
+        f = self.root.parent / 'v2_run_summary.csv'
+        with f.open('w', newline='') as handle:
+            writer = csv.writer(handle)
+            writer.writerow(['task', 'coverage_report', 'passed', 'total'])
+            writer.writerows([
+                ['a', 'v2_evidence/parent-review/coverage-report.json', '999', '1'],
+                ['b', '../a/v2_evidence/parent-review/coverage-report.json', '1', '1'],
+                ['c', 'v3_evidence/parent_review/coverage.json', '1', '1'],
+            ])
+        events = et.scan(self.root, 'v2')
+        self.assertEqual(et.selected_reports(self.root, 'v2', events), {
+            ('a', 'v2_evidence/parent-review/coverage-report.json')})
+        self.assertEqual(et.selected_reports(self.root, 'v3', events), set())
+        f.unlink()
+        self.assertEqual(et.selected_reports(self.root, 'v2', events), set())

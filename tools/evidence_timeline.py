@@ -152,3 +152,36 @@ def summarize(root, event, max_bytes=MAX_BYTES):
         return result, count, version
     except (OSError, ValueError, TypeError, RecursionError):
         return 'unreadable', '', ''
+
+
+import csv
+import io
+
+
+def selected_reports(root, run, events):
+    if not re.fullmatch(r'v[1-9]\d*', run):
+        raise ValueError('Invalid run')
+    matches = {(e.task, e.path) for e in events if e.kind == 'coverage'
+               and e.path.startswith(run + '_evidence/')}
+    path = Path(root).parent / (run + '_run_summary.csv')
+    try:
+        if not regular(path) or path.stat().st_size > MAX_BYTES:
+            return set()
+        with path.open('rb') as f:
+            raw = f.read(MAX_BYTES + 1)
+        if len(raw) > MAX_BYTES:
+            return set()
+        rows = csv.DictReader(io.StringIO(raw.decode('utf-8-sig')))
+        if not {'task', 'coverage_report'}.issubset(rows.fieldnames or []):
+            return set()
+        # Ignore summary totals, notes, and hashes; only the exact observed path is meaningful here.
+        seen = {}
+        duplicates = set()
+        for row in rows:
+            task, report = row.get('task'), row.get('coverage_report')
+            if task in seen:
+                duplicates.add(task)
+            seen[task] = report
+        return {(t, p) for t, p in seen.items() if t not in duplicates and (t, p) in matches}
+    except (OSError, UnicodeError, csv.Error):
+        return set()
