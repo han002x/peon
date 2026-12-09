@@ -184,3 +184,12 @@ class TimelineTest(unittest.TestCase):
         inside = self.root / 'one' / 'v2_evidence' / 'report.html'
         self.assertNotEqual(self.cli('--output', str(inside)).returncode, 0)
         self.assertFalse(inside.exists())
+
+    def test_explicit_empty_task_is_not_silently_skipped(self):
+        self.item('one', 'basis.json', 10)
+        (self.root / 'empty' / 'v2_evidence').mkdir(parents=True)
+        out = self.root.parent / 'report.html'
+        result = self.cli('--task', 'one', '--task', 'empty', '--output', str(out))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('empty', result.stderr)
+        self.assertFalse(out.exists())

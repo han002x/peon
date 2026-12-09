@@ -60,6 +60,7 @@ def scan(root, run='v2', tasks=None):
         raise ValueError('Unknown task: ' + ', '.join(sorted(unknown)))
     events = []
     for name in names:
+        start = len(events)
         evidence = available[name] / (run + '_evidence')
         if not evidence.is_dir() or evidence.is_symlink():
             if tasks:
@@ -82,6 +83,8 @@ def scan(root, run='v2', tasks=None):
                     continue
                 events.append(Event(name, path.relative_to(available[name]).as_posix(),
                                     st.st_mtime_ns, kind))
+        if tasks and len(events) == start:
+            raise ValueError(f'{name}: no retained {run} evidence observations')
     return sorted(events, key=lambda e: (e.mtime_ns, e.task, e.path))
 
 
@@ -143,7 +146,9 @@ def summarize(root, event, max_bytes=MAX_BYTES):
             if type(passed) is not int or type(total) is not int or not 0 <= passed <= total:
                 return 'unreadable', '', ''
             buckets = [m.get(k) for k in ('failed', 'unresolved', 'missing')]
-            if not all(isinstance(b, list) for b in buckets) or passed + sum(map(len, buckets)) != total:
+            if not all(isinstance(b, list) for b in buckets):
+                return 'unreadable', '', ''
+            if passed + sum(len(b) for b in buckets if isinstance(b, list)) != total:
                 return 'unreadable', '', ''
             count = f'{passed}/{total}'
             v = data.get('candidate_version')
