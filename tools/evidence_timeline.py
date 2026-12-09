@@ -83,3 +83,28 @@ def scan(root, run='v2', tasks=None):
                 events.append(Event(name, path.relative_to(available[name]).as_posix(),
                                     st.st_mtime_ns, kind))
     return sorted(events, key=lambda e: (e.mtime_ns, e.task, e.path))
+
+
+
+def stage_for(path):
+    parts = [p.lower().replace('-', '_') for p in Path(path).parts[1:]]
+    if any(re.search(r'(^|_)negative(?:_|\d|$)', p) for p in parts):
+        return 'negative control'
+    if any(p.startswith('approved_') for p in parts):
+        return 'approved continuation'
+    if any(p.startswith('parent_') or p == 'parent' for p in parts):
+        return 'parent review'
+    if any(p in ('app_before', 'app_applied', 'live_app') for p in parts):
+        return 'application'
+    if any('publish' in p or p == 'publication' for p in parts):
+        return 'publication'
+    for p in parts:
+        m = re.search(r'(?:^|_)revision_?(\d+)(?:_|\.|$)', p)
+        if m:
+            return 'revision ' + m.group(1)
+    if any(re.search(r'(?:^|_)initial(?:_|$)', p) for p in parts):
+        return 'initial'
+    if len(parts) == 1 and parts[0] in ('basis.json', 'register_receipt.json',
+                                        'artifact_manifest.json'):
+        return 'setup'
+    return 'other'

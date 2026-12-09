@@ -55,3 +55,23 @@ class TimelineTest(unittest.TestCase):
             et.scan(self.root, 'v2', ['alias'])
         with self.assertRaises(ValueError):
             et.scan(self.root, '../evil')
+
+    def test_stage_precedence(self):
+        examples = {
+            'v2_evidence/register-receipt.json': 'setup',
+            'v2_evidence/snapshot_initial/check/candidate.json': 'initial',
+            'v2_evidence/check_revision2/coverage-report.json': 'revision 2',
+            'v2_evidence/revision1/comparison.json': 'revision 1',
+            'v2_evidence/comparison_revision1.json': 'revision 1',
+            'v2_evidence/check_published/coverage.json': 'publication',
+            'v2_evidence/parent_review_NEW/coverage.json': 'parent review',
+            'v2_evidence/parent-review/coverage.json': 'parent review',
+            'v2_evidence/approved_recheck/live_app/summary.json': 'approved continuation',
+            'v2_evidence/check_negative_parent/coverage.json': 'negative control',
+            'v2_evidence/negative/parent_review/coverage.json': 'negative control',
+            'v2_evidence/app_before/summary.json': 'application',
+            'v2_evidence/random_dir/summary.json': 'other',
+        }
+        for path, expected in examples.items():
+            with self.subTest(path=path):
+                self.assertEqual(et.stage_for(path), expected)
