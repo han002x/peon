@@ -1,3 +1,8 @@
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
 import unittest
 from tools.engineering_fixture import assess
 
@@ -34,3 +39,16 @@ class FixtureTests(unittest.TestCase):
 
     def test_rejects_nonobject_answer(self):
         self.assertEqual(assess(CASE, []), ["answer_type"])
+
+    def test_cli_scores_deliverable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case, answer = Path(tmp) / "case.json", Path(tmp) / "answer.json"
+            case.write_text(json.dumps(CASE))
+            for payload, code in [(json.dumps(GOOD), 0),
+                                  (json.dumps({**GOOD, "total": "1.00"}), 1),
+                                  ('{"status": "complete", "status": "unresolved"}', 2)]:
+                answer.write_text(payload)
+                run = subprocess.run([sys.executable, "-m", "tools.engineering_fixture",
+                                      str(case), str(answer)], capture_output=True, text=True)
+                self.assertEqual(run.returncode, code, run.stderr)
+                self.assertEqual(json.loads(run.stdout)["accepted"], code == 0)

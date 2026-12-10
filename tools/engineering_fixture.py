@@ -1,4 +1,8 @@
 """Evaluator-only independent synthetic estimate oracle; never ship to solver."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
 from decimal import Decimal, InvalidOperation
 
 
@@ -36,3 +40,43 @@ def assess(case, answer):
     if not valid_total:
         errors.append("total")
     return errors
+
+
+def unique_object(pairs):
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"duplicate key: {key}")
+        out[key] = value
+    return out
+
+
+def reject_constant(value):
+    raise ValueError(f"invalid JSON constant: {value}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("case", type=Path)
+    parser.add_argument("answer", type=Path)
+    args = parser.parse_args()
+    try:
+        raw_case = args.case.read_bytes()
+        raw_answer = args.answer.read_bytes()
+        options = {"object_pairs_hook": unique_object, "parse_constant": reject_constant}
+        case = json.loads(raw_case, **options)
+        answer = json.loads(raw_answer, **options)
+        errors = assess(case, answer)
+        report = {"accepted": not errors, "errors": errors,
+                  "case_sha256": hashlib.sha256(raw_case).hexdigest(),
+                  "answer_sha256": hashlib.sha256(raw_answer).hexdigest()}
+        code = int(bool(errors))
+    except (OSError, ValueError, TypeError, KeyError, InvalidOperation) as exc:
+        report = {"accepted": False, "errors": ["invalid_input"], "detail": str(exc)}
+        code = 2
+    print(json.dumps(report, sort_keys=True))
+    return code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
