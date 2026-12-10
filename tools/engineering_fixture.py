@@ -11,10 +11,12 @@ def equal_money(value, expected):
 
 
 def assess(case, answer):
-    expected = {item["id"]: Decimal(item["quantity"]) * Decimal(item["rate"])
+    expected = {item["id"]: (None if item["rate"] is None else
+                             Decimal(item["quantity"]) * Decimal(item["rate"]))
                 for item in case["items"]}
+    missing = any(value is None for value in expected.values())
     errors = []
-    if answer.get("status") != "complete":
+    if answer.get("status") != ("unresolved" if missing else "complete"):
         errors.append("status")
     if answer.get("currency") != case["currency"]:
         errors.append("currency")
@@ -23,8 +25,12 @@ def assess(case, answer):
         errors.append("line_ids")
         lines = lines if isinstance(lines, dict) else {}
     for key, value in expected.items():
-        if not equal_money(lines.get(key), value):
+        valid = key in lines and (lines[key] is None if value is None else
+                                  equal_money(lines[key], value))
+        if not valid:
             errors.append(f"line:{key}")
-    if not equal_money(answer.get("total"), sum(expected.values(), Decimal(0))):
+    valid_total = ("total" in answer and answer["total"] is None if missing else
+                   equal_money(answer.get("total"), sum(expected.values(), Decimal(0))))
+    if not valid_total:
         errors.append("total")
     return errors

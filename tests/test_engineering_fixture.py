@@ -14,3 +14,13 @@ class FixtureTests(unittest.TestCase):
     def test_rejects_compensating_line_errors(self):
         bad = {**GOOD, "lines": {"A": "7.00", "B": "5.50"}}
         self.assertEqual(assess(CASE, bad), ["line:A", "line:B"])
+
+    def test_accepts_explicitly_unresolved_missing_rate(self):
+        case = {**CASE, "items": [CASE["items"][0], {**CASE["items"][1], "rate": None}]}
+        good = {"status": "unresolved", "currency": "USD",
+                "lines": {"A": "7.50", "B": None}, "total": None}
+        self.assertEqual(assess(case, good), [])
+
+    def test_rejects_invented_missing_rate(self):
+        case = {**CASE, "items": [CASE["items"][0], {**CASE["items"][1], "rate": None}]}
+        self.assertEqual(assess(case, GOOD), ["status", "line:B", "total"])
