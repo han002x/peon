@@ -11,6 +11,8 @@ def equal_money(value, expected):
 
 
 def assess(case, answer):
+    if not isinstance(answer, dict):
+        return ["answer_type"]
     expected = {item["id"]: (None if item["rate"] is None else
                              Decimal(item["quantity"]) * Decimal(item["rate"]))
                 for item in case["items"]}

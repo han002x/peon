@@ -24,3 +24,13 @@ class FixtureTests(unittest.TestCase):
     def test_rejects_invented_missing_rate(self):
         case = {**CASE, "items": [CASE["items"][0], {**CASE["items"][1], "rate": None}]}
         self.assertEqual(assess(case, GOOD), ["status", "line:B", "total"])
+
+    def test_rejects_wrong_unit_and_missing_row(self):
+        bad = {**GOOD, "currency": "EUR", "lines": {"A": "7.50"}}
+        self.assertEqual(assess(CASE, bad), ["currency", "line_ids", "line:B"])
+
+    def test_rejects_nonfinite_observation(self):
+        self.assertEqual(assess(CASE, {**GOOD, "total": "NaN"}), ["total"])
+
+    def test_rejects_nonobject_answer(self):
+        self.assertEqual(assess(CASE, []), ["answer_type"])
