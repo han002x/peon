@@ -35,8 +35,9 @@ def assess(case, answer):
                                   equal_money(lines[key], value))
         if not valid:
             errors.append(f"line:{key}")
+    known_total = sum((v for v in expected.values() if v is not None), Decimal(0))
     valid_total = ("total" in answer and answer["total"] is None if missing else
-                   equal_money(answer.get("total"), sum(expected.values(), Decimal(0))))
+                   equal_money(answer.get("total"), known_total))
     if not valid_total:
         errors.append("total")
     return errors
