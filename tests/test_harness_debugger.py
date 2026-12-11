@@ -72,6 +72,36 @@ class GraphTests(unittest.TestCase):
             with self.subTest(rows=rows), self.assertRaises(ValueError):
                 H.journal_graph('a', 'v3', {'worker': rows})
 
+    def test_information_recorded_references_match_exact_earlier_file_identity(self):
+        ref = dict(path='v3_evidence/coverage.json', sha256='a'*64, bytes=10)
+        changed = {**ref, 'sha256': 'b'*64}
+        wrong_size = {**ref, 'bytes': 11}
+        wrong_path = {**ref, 'path': 'v3_evidence/other/coverage.json'}
+        streams = {'worker': [row(1, 'start', 'produce'), row(2, 'finish', 'produce', outputs=[ref]),
+                              row(3, 'start', 'later', inputs=[ref, changed, wrong_size, wrong_path]),
+                              row(4, 'finish', 'later', outputs=[changed]), row(5, 'start', 'final', inputs=[changed])],
+                   'parent': [row(1, 'start', 'early', actor='parent', inputs=[ref]),
+                              row(2, 'finish', 'early', actor='parent', outputs=[]),
+                              row(3, 'start', 'review', actor='parent', inputs=[ref])]}
+        graph = H.journal_graph('a', 'v3', streams)
+        edges = list(graph['edges'])
+        H.attach_records(graph, [], {})
+        nodes = {n['id']: n for n in graph['steps']}
+        def related(step, field, reference):
+            items = nodes[step]['information'][field]
+            return next(x['related_steps'] for x in items if x['provenance'] == 'recorded-reference' and reference in x['refs'])
+        self.assertEqual(set(related('worker:produce', 'outputs', ref)), {'worker:later', 'parent:review'})
+        self.assertEqual(related('worker:later', 'inputs', ref), ['worker:produce'])
+        for unmatched in (changed, wrong_size, wrong_path):
+            self.assertEqual(related('worker:later', 'inputs', unmatched), [])
+        self.assertEqual(related('parent:early', 'inputs', ref), [])
+        self.assertEqual(related('worker:final', 'inputs', changed), ['worker:later'])
+        self.assertEqual(related('worker:later', 'outputs', changed), ['worker:final'])
+        self.assertEqual(graph['edges'], edges)
+        self.assertIsNone(nodes['worker:final']['outputs'])
+        self.assertEqual(nodes['worker:final']['information']['outputs'], [])
+        self.assertEqual(nodes['parent:early']['outputs'], [])
+
     def test_evidence_binding_requires_current_hash_and_preserves_leftovers(self):
         with tempfile.TemporaryDirectory() as d:
             task_root = Path(d)
@@ -88,6 +118,8 @@ class GraphTests(unittest.TestCase):
             self.assertEqual(g['steps'][1]['id'], 'gap:unlinked')
             self.assertEqual(g['steps'][1]['evidence'], [records[1]])
             self.assertEqual(g['selected_coverage'], path)
+            self.assertEqual(g['steps'][0]['information']['outputs'][0]['kind'], 'selected-coverage')
+            self.assertEqual(g['steps'][0]['information']['outputs'][0]['provenance'], 'recorded-reference')
             self.assertNotIn('current_match', ref)
             (task_root / path).write_bytes(b'[]')
             g = H.attach_records(H.journal_graph('a', 'v3', streams), records, {}, task_root)
@@ -95,6 +127,14 @@ class GraphTests(unittest.TestCase):
             self.assertEqual(g['steps'][0]['evidence'], [])
             self.assertIn('File changed since recorded: '+path, g['steps'][0]['missing'])
             self.assertEqual(g['steps'][1]['evidence'], records)
+            gap = g['steps'][1]
+            self.assertIsNone(gap['inputs']); self.assertIsNone(gap['outputs'])
+            self.assertEqual(gap['information']['outputs'], [])
+            self.assertEqual({ref['path'] for item in gap['information']['inputs'] for ref in item['refs']},
+                             {str(r['path']) for r in records})
+            self.assertTrue(all(item['provenance'] == 'observed-evidence' and item['related_steps'] == []
+                                for item in gap['information']['inputs']))
+            self.assertEqual(g['steps'][0]['information']['outputs'][0]['kind'], 'file-reference')
 
 
 class PayloadParser(HTMLParser):
@@ -227,6 +267,81 @@ class ImportTests(unittest.TestCase):
 
 
 class HistoricalTests(unittest.TestCase):
+    def test_information_context_is_available_not_recorded_input(self):
+        rows = [evidence('v2_evidence/basis.json', stage='setup', kind='basis')]
+        context = {'instruction': {'path': 'instruction.md', 'text': 'UNEMBEDDED-TEXT'},
+                   'inputs': [{'path': 'environment/files/data.csv', 'bytes': 24, 'href': 'local'}]}
+        graph = H.attach_records(H.historical_graph('a', 'v2', rows, []), rows, context)
+        node = graph['steps'][0]
+        self.assertIsNone(node['inputs'])
+        available = [x for x in node['information']['inputs'] if x['provenance'] == 'available-context']
+        self.assertEqual(len(available), 2)
+        self.assertEqual([r for x in available for r in x['refs']],
+                         [{'path': 'instruction.md'}, {'path': 'environment/files/data.csv', 'bytes': 24}])
+        self.assertTrue(all('not' in x['description'].lower() and x['related_steps'] == [] for x in available))
+        self.assertNotIn('UNEMBEDDED-TEXT', json.dumps(node['information']))
+
+    def test_information_groups_retained_reports_without_claiming_outputs(self):
+        prefix = 'v2_evidence/publication/'
+        rows = [evidence(prefix + path, stage='publication', kind=kind) for path, kind in (
+            ('candidate.json', 'candidate'), ('coverage.json', 'coverage'), ('artifact.json', 'artifact'),
+            ('native.json', 'native'), ('app_comparison.json', 'app-readback'))]
+        rows[1]['selected'] = True
+        events = T.parse_log('started: 2026-01-01 08:00:00\n08:00:04 tool | -> terminal SECRET', 'a', 'task-1.log', '+08:00')
+        graph = H.attach_records(H.historical_graph('a', 'v2', rows, events), rows, {})
+        node = graph['steps'][0]
+        self.assertIsNone(node['outputs'])
+        out = node['information']['outputs']
+        self.assertEqual({x['kind'] for x in out}, {'solution-version', 'selected-coverage', 'check-results', 'application-observation'})
+        self.assertEqual({r['path'] for x in out for r in x['refs']}, {str(r['path']) for r in rows})
+        self.assertTrue(all(x['provenance'] == 'observed-evidence' and 'not' in x['description'].lower() for x in out))
+        log = next(x for x in node['information']['inputs'] if x['kind'] == 'log-observations')
+        self.assertEqual(log['provenance'], 'observed-evidence')
+        self.assertIn('±60 s', log['description'])
+        self.assertNotIn('SECRET', json.dumps(node['information']))
+
+    def test_information_possible_workflow_reuse_is_attempt_scoped_and_not_an_edge(self):
+        rows = [evidence(f'v2_evidence/{path}', f'2026-01-01T00:00:{i:02}Z', stage, kind)
+                for i, (path, stage, kind) in enumerate((
+                    ('basis.json', 'setup', 'basis'), ('initial/candidate.json', 'initial', 'candidate'),
+                    ('initial/coverage.json', 'initial', 'coverage'), ('negative/candidate.json', 'negative control', 'candidate'),
+                    ('negative/coverage.json', 'negative control', 'coverage'), ('revision1/candidate.json', 'revision 1', 'candidate'),
+                    ('revision1/coverage.json', 'revision 1', 'coverage'), ('revision1/comparison.json', 'revision 1', 'comparison'),
+                    ('revision2/candidate.json', 'revision 2', 'candidate'), ('revision2/coverage.json', 'revision 2', 'coverage'),
+                    ('published/candidate.json', 'publication', 'candidate'), ('parent/coverage.json', 'parent review', 'coverage')))]
+        graph = H.historical_graph('a', 'v2', rows, [])
+        original_edges = list(graph['edges'])
+        H.attach_records(graph, rows, {})
+        nodes = {r['path']: n for n in graph['steps'] for r in n['evidence']}
+        def paths(path):
+            node = nodes['v2_evidence/' + path]
+            return {r['path'].removeprefix('v2_evidence/') for x in node['information']['inputs']
+                    if x['provenance'] == 'expected-workflow' for r in x['refs']}
+        self.assertIn('initial/candidate.json', paths('initial/coverage.json'))
+        self.assertIn('initial/coverage.json', paths('revision1/candidate.json'))
+        self.assertIn('revision1/comparison.json', paths('revision2/candidate.json'))
+        self.assertIn('revision2/candidate.json', paths('revision2/coverage.json'))
+        self.assertIn('published/candidate.json', paths('parent/coverage.json'))
+        for n in graph['steps']:
+            for x in n['information']['inputs']:
+                if x['provenance'] == 'expected-workflow':
+                    self.assertTrue(x['related_steps'])
+                    self.assertTrue(all('negative/' not in r['path'] for r in x['refs']))
+                    self.assertTrue(all(next(m for m in graph['steps'] if m['id'] == s)['order'] < n['order'] for s in x['related_steps']))
+            self.assertIsNone(n['inputs']); self.assertIsNone(n['outputs'])
+        self.assertEqual(graph['edges'], original_edges)
+
+    def test_information_never_uses_equal_time_or_different_publication_version(self):
+        rows = [evidence('v2_evidence/initial/candidate.json', '2026-01-01T00:00:00Z', 'initial', 'candidate'),
+                evidence('v2_evidence/initial/coverage.json', '2026-01-01T00:00:00Z', 'initial', 'coverage'),
+                evidence('v2_evidence/publication/candidate.json', '2026-01-01T00:00:02Z', 'publication', 'candidate')]
+        rows[0]['details'] = {'version': 'v1'}
+        rows[1]['details'] = {'candidate_version': 'v1'}
+        rows[2]['details'] = {'version': 'v2'}
+        graph = H.attach_records(H.historical_graph('a', 'v2', rows, []), rows, {})
+        self.assertTrue(all(not n['information']['inputs'] for n in graph['steps']))
+        self.assertTrue(all(not item['related_steps'] for n in graph['steps'] for item in n['information']['outputs']))
+
     def test_historical_preserves_unassociated_log_metadata_without_causal_link(self):
         events = T.parse_log('started: 2026-01-01 08:00:00\n08:00:04 tool | -> terminal x\n08:15:00 result | terminal ok 1s: x', 'a', 'task-1.log', '+08:00')
         g = H.historical_graph('a', 'v2', [evidence('v2_evidence/initial/coverage.json')], events)

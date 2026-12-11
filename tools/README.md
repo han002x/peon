@@ -1,5 +1,7 @@
 # Harness workflow debugger
 
+Diagnostic-only workflow: generate a diagram only when requested for debugging or visualization. Routine engineering runs retain their normal verification evidence without producing diagrams. Explicit journal instrumentation for debugging future runs is also opt-in.
+
 For a single interactive diagram of the higher-level harness workflow, open the generated standalone HTML locally:
 
 ```sh
@@ -8,7 +10,9 @@ python3 tools/harness_debugger.py --run v2 \
   --log-offset=+08:00 --output output/harness-debugger-v2.html
 ```
 
-Select a task, zoom or drag the canvas, expand/collapse attempts, and use Previous/Next or the blocker button to navigate. Select a step for its input/output counts, gate evidence, trace references and missing information. Task instructions and input-file inventory are available separately. Use a fresh output filename on each generation; relative source-file links depend on the report location.
+Select a task, zoom or drag the canvas, expand/collapse attempts, and use the arrow or warning icons to navigate. Hover or focus controls for their names; click **?** or **ⓘ Key** for the icon guide and plain-language glossary. Select a step for its explanation, input/output counts, gate evidence, trace references and missing information. The document and folder icons open the original task instructions and available input-file inventory. Use a fresh output filename on each generation; relative source-file links depend on the report location.
+
+The IN/OUT rows summarize information types, including instructions, source files, requirements, solution versions, check results, and revision decisions. The inspector's Information section lists the individual references and related-step navigation. Available context, observed evidence, possible workflow reuse and explicitly recorded references are labeled separately. Exact historical inputs/outputs remain unknown; possible reuse is not a causal dependency. Use the section selector and widen the inspector to browse all retained safe details, including checks, trace references and structured data; source-side omissions and bounded evidence rows are not reconstructed.
 
 Historical v2 steps are reconstructed from retained file observations and optional timestamp-near worker markers. They are **not a recorded causal workflow**: actual input/output relationships are unknown where no journal exists. The selected coverage report is identified independently of other gate outcomes. The diagram separates revision attempts, negative controls and gaps rather than implying a successful run.
 
