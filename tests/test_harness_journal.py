@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / 'my-harness/trace_journal.py'
+SCRIPT = ROOT / 'tools/trace_journal.py'
 SPEC = importlib.util.spec_from_file_location('harness_journal', SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
 J = importlib.util.module_from_spec(SPEC)

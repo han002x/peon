@@ -142,7 +142,7 @@ class CLITests(unittest.TestCase):
             report = ev/'coverage.json'
             report.write_text(json.dumps({'status':'fail','mandatory':{'passed':0,'total':1,'failed':['check'],'unresolved':[],'missing':[]}}))
             def call(actor, step, action, phase, args, deps=()):
-                cmd = [sys.executable,str(ROOT/'my-harness/trace_journal.py'), '--root',str(task),
+                cmd = [sys.executable,str(ROOT/'tools/trace_journal.py'), '--root',str(task),
                        '--journal',str(ev/'events'/f'{actor}.jsonl'),'--run','v3','--task','a',
                        '--actor',actor,'--step',step,'--action',action,'--attempt','initial']
                 for dep in deps: cmd += ['--depends-on',dep]

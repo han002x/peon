@@ -1,6 +1,6 @@
 # Explicit harness trace protocol (schema 1)
 
-This is for **new, authorized local engineering runs**, not reconstruction of v2. The Hermes worker/parent route is distinct from the Pi route. The journal records caller-declared metadata, not proof a file was accessed, that calculations are correct, or that a grader/application accepted anything. No instrumentation is implied if the caller omits events.
+This is for **new, authorized local engineering runs**, not reconstruction of v2. Hermes is the active runtime; the shared journal also supports historical Pi traces. The journal records caller-declared metadata, not proof a file was accessed, that calculations are correct, or that a grader/application accepted anything. No instrumentation is implied if the caller omits events.
 
 ## Run kickoff and retention
 
@@ -14,11 +14,11 @@ The parent passes each worker the absolute journal script path, task root, run I
 
 ## Worker example
 
-For a new approved run whose frozen basis and reviewed engineering verifier really exist. Adapt paths, commands, and IDs to the actual authorized workflow; do not execute these examples against past runs. The register/coverage commands are the Hermes workflow helper, **not** the Pi ledger.
+For a new approved run whose frozen basis and reviewed engineering verifier really exist. Adapt paths, commands, and IDs to the actual authorized workflow; do not execute these examples against past runs. The register/coverage commands use the Hermes workflow helper.
 
 ```bash
 cd "$TASK_ROOT"
-J=/home/han/projects/peon/my-harness/trace_journal.py
+J=/home/han/projects/peon/tools/trace_journal.py
 E=v3_evidence
 GATE=/home/han/.hermes/profiles/peon/skills/engineering/engineering-workflow/scripts/engineering_workflow.py
 base=(python3 "$J" --root "$PWD" --journal "$E/events/worker.jsonl" --run v3 --task "$TASK_SLUG" --actor worker)
@@ -36,6 +36,6 @@ rc=$?
 
 In an actual shell with `errexit`, capture the verifier status with `if ...; then rc=0; else rc=$?; fi` so a failing report is still journaled. If finish rejects the report, retain it and retry finish with actual error/unknown status and available paths, without `--gate-report`. Do not rerun engineering commands merely for the trace. Record candidate builder, independent verifier, coverage, artifact gate, comparison, negative control, publish, and actual parent recheck/continuations separately. Record the selected candidate's actual dependency for publication (not necessarily the newest attempt).
 
-## Pi local diagnostics
+## Historical Pi local diagnostics
 
-See `my-harness/README.md`. Pi's free-form solver exposes the same explicit journal only with opt-in `PLE_HARNESS_TRACE=1` in its serve process environment. It uses run `local`, task `task`, actor `worker`, a journal next to the installed helper outside delivery, and exports validated messages via the existing `Session.log` channel. Local log retention may truncate messages; the reader must surface gaps or reject malformed records. No automatic phase capture. No benchmark identity or additional access is granted.
+The retired Pi solver exported the same journal with opt-in `PLE_HARNESS_TRACE=1`. Historical markers remain readable with the debugger's `--direct-log` option. It used run `local`, task `task`, actor `worker`, and the `Session.log` channel. Local log retention may truncate messages; the reader must surface gaps or reject malformed records. No automatic phase capture. For new runs use the shared journal script above and Hermes; the legacy runner is not required.

@@ -18,7 +18,7 @@ For a future authorized run, follow [the explicit journal protocol](HARNESS_TRAC
 python3 tools/harness_debugger.py --run v3 --output output/harness-debugger-v3.html
 ```
 
-For a retained Pi harness log containing opt-in `HARNESS_STEP_V1` markers, use `--direct-log PATH --task TASK` with the intended `--run` and a new output path. The explicit actor dependencies and observed actor order have distinct edge styles. Missing, changed and unassociated evidence remains visible. Pi export is best-effort and subject to log retention; it does not reconstruct omitted steps. See [the harness README](../my-harness/README.md) for opt-in diagnostics. Neither trace format certifies engineering correctness or represents official grading.
+For historical Pi logs containing opt-in `HARNESS_STEP_V1` markers, use `--direct-log PATH --task TASK` with the intended `--run` and a new output path. The explicit actor dependencies and observed actor order have distinct edge styles. Missing, changed and unassociated evidence remains visible. Historical Pi export is best-effort and subject to log retention; it does not reconstruct omitted steps. New Hermes traces use [the shared journal protocol](HARNESS_TRACE_PROTOCOL.md) and `tools/trace_journal.py`. Neither trace format certifies engineering correctness or represents official grading.
 
 The earlier supporting views below remain available.
 

@@ -155,7 +155,7 @@ def check_dependency_cycles(nodes, edges):
 
 @lru_cache(maxsize=1)
 def shared_journal():
-    path = Path(__file__).resolve().parents[1] / 'my-harness' / 'trace_journal.py'
+    path = Path(__file__).resolve().with_name('trace_journal.py')
     spec = importlib.util.spec_from_file_location('shared_harness_journal', path)
     if spec is None or spec.loader is None:
         raise ValueError('Shared journal validator unavailable')
