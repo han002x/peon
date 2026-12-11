@@ -1,9 +1,16 @@
 # Local run artifacts
 /logs/
 /output/
+/harness/logs/
+/harness/output/
+
+# Separate upstream dependency and local agent workspace state
+/ple-kit/
+/.hermes/
 
 # Gated benchmark data (not for public redistribution)
 /ple/
+/harness/ple/
 
 # Python environments and caches
 __pycache__/

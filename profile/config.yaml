@@ -1,0 +1,46 @@
+model:
+  default: gpt-6.2-sol
+  provider: openai-codex
+  base_url: https://chatgpt.com/backend-api/codex
+_config_version: 56
+stt:
+  provider: local
+plugins:
+  enabled:
+    - hermes-mobile-app-connector
+  disabled: []
+_default_plugins_installed:
+  - hermes-mobile-app-connector
+agent:
+  reasoning_effort: high
+  max_turns: 150
+telemetry:
+  shared_metrics:
+    enabled: false
+    send: false
+    offer_version: 2
+skills:
+  disabled:
+    - architecture-diagram
+    - ascii-video
+    - baoyu-infographic
+    - claude-design
+    - competitor-news-monitor
+    - email-inbox-triage
+    - google-workspace
+    - himalaya
+    - manim-video
+    - maps
+    - meeting-action-items
+    - obsidian
+    - p5js
+    - popular-web-designs
+    - product-price-monitor
+    - requesting-code-review
+    - songwriting-and-ai-music
+    - teams-meeting-pipeline
+    - weekly-review-planning
+    - xurl
+    - youtube-content
+dashboard:
+  theme: mono
