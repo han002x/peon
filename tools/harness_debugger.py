@@ -252,26 +252,6 @@ def parse_row(line):
     return row
 
 
-def load_direct_log(path, task, run):
-    """Import only the existing relay's anchored structured journal messages."""
-    prefix = 'harness: HARNESS_STEP_V1 '
-    shared_journal().token(task)
-    shared_journal().token(run)
-    rows = []
-    for line in read_bounded(path, 32 * 1024 * 1024).splitlines():
-        if not line.startswith(prefix):
-            continue
-        row = parse_row(line[len(prefix):])
-        if (row['run'], row['task'], row['actor'], row['seq']) != ('local', 'task', 'worker', len(rows)+1):
-            raise ValueError('Missing, duplicate or foreign Pi trace record')
-        rows.append({**row, 'task': task, 'run': run})
-    if not rows:
-        raise ValueError('No retained Pi workflow journal markers')
-    streams = {'worker': rows}
-    journal_graph(task, run, streams)  # reject invalid lifecycle before returning imported rows
-    return streams
-
-
 def collect_records(root, run, task):
     try:
         events = ev.scan(root, run, [task])
@@ -322,20 +302,18 @@ def render(graphs, run):
     return re.sub(r'__HASH__|__SCRIPT__|__DATA__', lambda m: replacements[m.group()], template)
 
 
-def build_graphs(root, run, tasks, out, trace_root=None, offset='+08:00', direct_log=None):
+def build_graphs(root, run, tasks, out, trace_root=None, offset='+08:00'):
     """Data-only entry point; same scope and evidence rules used by the CLI."""
     root = Path(root).resolve()
     available = {x.name: x for x in root.iterdir() if x.is_dir() and not x.is_symlink() and not x.name.startswith('.')}
     names = sorted(set(tasks or available))
     if set(names) - available.keys():
         raise ValueError('Unknown task')
-    if direct_log and (not tasks or len(tasks) != 1 or trace_root):
-        raise ValueError('--direct-log requires exactly one --task and no --trace-root')
     if trace_root and run != 'v2':
         raise ValueError('--trace-root is only for historical v2 worker logs')
     items = {}
     for name in names:
-        streams = load_direct_log(direct_log, name, run) if direct_log else load_journals(root, run, name)
+        streams = load_journals(root, run, name)
         evidence_dir = available[name] / (run + '_evidence')
         if evidence_dir.is_symlink():
             raise ValueError('Unsafe evidence directory')
@@ -351,13 +329,9 @@ def build_graphs(root, run, tasks, out, trace_root=None, offset='+08:00', direct
         if any(streams.values()):
             g = journal_graph(name, run, streams)
             for n in g['steps']:
-                if direct_log:
-                    n['provenance'] = 'recorded-pi-export'
-                    n['source'] = 'harness.log (structured markers only)'
-                else:
-                    n['source'] = f"{run}_evidence/events/{n['actor']}.jsonl"
+                n['source'] = f"{run}_evidence/events/{n['actor']}.jsonl"
                 for ref in n['log_refs']:
-                    ref['source'] = n['source'] if not direct_log else n['source'] + ' — marker sequence, not log line'
+                    ref['source'] = n['source']
         else:
             g = historical_graph(name, run, observations, logs.get(name, []))
         graphs[name] = attach_records(g, observations, traces.task_context(root, name, out), available[name])
@@ -371,7 +345,6 @@ def main(argv=None):
     p.add_argument('--task', action='append')
     p.add_argument('--trace-root', type=Path)
     p.add_argument('--log-offset', default='+08:00')
-    p.add_argument('--direct-log', type=Path)
     p.add_argument('--output', type=Path, required=True)
     a = p.parse_args(argv)
     try:
@@ -385,7 +358,7 @@ def main(argv=None):
             raise ValueError('Invalid run')
         if a.trace_root:
             traces.log_timezone(a.log_offset)
-        graphs = build_graphs(root, a.run, a.task, out, a.trace_root, a.log_offset, a.direct_log)
+        graphs = build_graphs(root, a.run, a.task, out, a.trace_root, a.log_offset)
         page = render(graphs, a.run)
         out.parent.mkdir(parents=True, exist_ok=True)
         with out.open('x', encoding='utf-8') as f:

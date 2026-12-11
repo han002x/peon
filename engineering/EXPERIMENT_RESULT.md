@@ -24,7 +24,7 @@ The candidate changes exactly `serve.py`, `submission.yaml` and `solution_guidan
 - Phase A: experiment protocol recorded in `engineering/EXPERIMENT.md`; preflight established the baseline and infrastructure status.
 - Phase B: eight fixture tests pass, including actual CLI subprocess checks of good, erroneous and duplicate-key JSON artifacts. Cases exercise compensated line errors, missing inputs, currency, missing rows, nonfinite observations and malformed answers. These are designed controls, not AI-generated outputs.
 - Phase C: guidance and candidate builder tests pass. Actual independent candidate was generated and verified against the baseline parent tree.
-- Phase D (offline): project regression suite 78/78 passed (includes the 10 new fixture/guidance/builder tests and existing PLE evaluation tests); workflow helper suite 30/30, verification suite 19/19, unchanged Pi suite 13/13 passed. All new production behavior was tested RED before GREEN. No benchmark points are implied by these counts.
+- Phase D (offline): project regression suite 78/78 passed (includes the 10 new fixture/guidance/builder tests and existing PLE evaluation tests); workflow helper suite 30/30, verification suite 19/19 passed. All new production behavior was tested RED before GREEN. No benchmark points are implied by these counts.
 - Both proposed pilot commands returned valid plans with identical model, task ID, repetition and concurrency plus `--no-export`; `--execute` not supplied.
 
 ## Live-evaluation blockers

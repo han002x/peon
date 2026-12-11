@@ -161,26 +161,14 @@ class CLITests(unittest.TestCase):
             self.assertIn({'from':'worker:gate','to':'parent:review','kind':'dependency','label':'Recorded dependency'},g['edges'])
             self.assertIsNone(g['selected_coverage'])
 
-    def test_direct_cli_never_combines_disk_streams(self):
-        with tempfile.TemporaryDirectory() as d:
-            d = Path(d); root = d / 'tasks'; task = root / 'a'
-            folder = task / 'v3_evidence/events'; folder.mkdir(parents=True)
-            (folder/'parent.jsonl').write_text(json.dumps(row(1,'start','onsite',actor='parent'))+'\n')
-            logfile = d/'harness.log'
-            logfile.write_text('unrelated credential=PRIVATE\nharness: HARNESS_STEP_V1 '+json.dumps(row(1,'start','export',task='task',run='local'))+'\n')
-            cmd = [sys.executable, str(ROOT/'tools/harness_debugger.py'), '--tasks-root',str(root),'--run','v3','--direct-log',str(logfile)]
-            for args in ([], ['--task','a','--task','a'], ['--task','a','--trace-root',str(d)]):
-                res = subprocess.run(cmd+args+['--output',str(d/'failed.html')],capture_output=True,text=True)
-                self.assertNotEqual(res.returncode,0)
-            self.assertFalse((d/'failed.html').exists())
-            output = d/'direct.html'
-            res = subprocess.run(cmd+['--task','a','--output',str(output)],capture_output=True,text=True)
-            self.assertEqual(res.returncode,0,res.stderr)
-            p = PayloadParser(); p.feed(output.read_text())
-            graph = p.payload['tasks']['a']
-            self.assertEqual([n['id'] for n in graph['steps']], ['worker:export'])
-            self.assertEqual(graph['steps'][0]['provenance'],'recorded-pi-export')
-            self.assertNotIn('PRIVATE', output.read_text())
+    def test_cli_exposes_only_current_trace_sources(self):
+        import re
+        result = subprocess.run([sys.executable, str(ROOT/'tools/harness_debugger.py'),
+                                 '--help'], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        flags = set(re.findall(r'--[a-z][a-z-]*', result.stdout))
+        self.assertEqual(flags, {'--help', '--tasks-root', '--run', '--task',
+                                 '--trace-root', '--log-offset', '--output'})
 
     def test_historical_29_synthetic_tasks_preserve_observations_and_scopes(self):
         with tempfile.TemporaryDirectory() as d:
@@ -230,33 +218,12 @@ class ImportTests(unittest.TestCase):
 
     def test_hardlinked_trace_sources_are_not_read(self):
         with tempfile.TemporaryDirectory() as d:
-            d = Path(d); f = d/'harness.log'; alias = d/'alias.log'
-            f.write_text('harness: HARNESS_STEP_V1 '+json.dumps(row(1,'start','one',task='task',run='local'))+'\n')
-            alias.hardlink_to(f)
-            with self.assertRaises(ValueError): H.load_direct_log(alias,'a','v3')
-
-    def test_direct_log_only_structured_markers_and_explicit_scope(self):
-        with tempfile.TemporaryDirectory() as d:
-            f = Path(d) / 'harness.log'
-            first = row(1, 'start', 'one', task='task', run='local')
-            second = row(2, 'finish', 'one', task='task', run='local')
-            prefix = 'harness: HARNESS_STEP_V1 '
-            text = 'unrelated password=PRIVATE\nother: ' + prefix + json.dumps(first) + '\n'
-            text += '\n'.join(prefix + json.dumps(r) for r in (first, second)) + '\n'
-            f.write_text(text)
-            streams = H.load_direct_log(f, 'a', 'v3')
-            g = H.journal_graph('a', 'v3', streams)
-            self.assertEqual(len(g['steps']), 1)
-            self.assertEqual(g['steps'][0]['status'], 'exited')
-            self.assertNotIn('PRIVATE', json.dumps(g))
-            self.assertEqual(f.read_text(), text)
-            for bad in ((second,), (first, first), (first, {**second, 'task': 'foreign'}),
-                        (first, {**second, 'event': 'start'})):
-                f.write_text('\n'.join(prefix + json.dumps(r) for r in bad))
-                with self.subTest(bad=bad), self.assertRaises(ValueError):
-                    H.load_direct_log(f, 'a', 'v3')
-            f.write_text(prefix + '{')
-            with self.assertRaises(ValueError): H.load_direct_log(f, 'a', 'v3')
+            root = Path(d)/'tasks'; folder = root/'a/v3_evidence/events'
+            folder.mkdir(parents=True)
+            original = Path(d)/'original.jsonl'
+            original.write_text(json.dumps(row(1,'start','one'))+'\n')
+            (folder/'worker.jsonl').hardlink_to(original)
+            with self.assertRaises(ValueError): H.load_journals(root, 'v3', 'a')
 
 
 class HistoricalTests(unittest.TestCase):

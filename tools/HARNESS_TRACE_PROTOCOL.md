@@ -1,6 +1,6 @@
 # Explicit harness trace protocol (schema 1)
 
-This is for **new, authorized local engineering runs**, not reconstruction of v2. Hermes is the active runtime; the shared journal also supports historical Pi traces. The journal records caller-declared metadata, not proof a file was accessed, that calculations are correct, or that a grader/application accepted anything. No instrumentation is implied if the caller omits events.
+This is for **new, authorized local engineering runs**, not reconstruction of v2. Hermes uses the shared journal. The journal records caller-declared metadata, not proof a file was accessed, that calculations are correct, or that a grader/application accepted anything. No instrumentation is implied if the caller omits events.
 
 ## Run kickoff and retention
 
@@ -35,7 +35,3 @@ rc=$?
 ```
 
 In an actual shell with `errexit`, capture the verifier status with `if ...; then rc=0; else rc=$?; fi` so a failing report is still journaled. If finish rejects the report, retain it and retry finish with actual error/unknown status and available paths, without `--gate-report`. Do not rerun engineering commands merely for the trace. Record candidate builder, independent verifier, coverage, artifact gate, comparison, negative control, publish, and actual parent recheck/continuations separately. Record the selected candidate's actual dependency for publication (not necessarily the newest attempt).
-
-## Historical Pi local diagnostics
-
-The retired Pi solver exported the same journal with opt-in `PLE_HARNESS_TRACE=1`. Historical markers remain readable with the debugger's `--direct-log` option. It used run `local`, task `task`, actor `worker`, and the `Session.log` channel. Local log retention may truncate messages; the reader must surface gaps or reject malformed records. No automatic phase capture. For new runs use the shared journal script above and Hermes; the legacy runner is not required.
